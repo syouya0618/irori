@@ -25,7 +25,7 @@ describe("deletion of a recurring series", () => {
   })
   it("leaves an endless series unresolved and tells the owner how to end it in Google", async () => {
     await open({ ...base, retiring: true, pending: true, stops: [{ title: "習い事", retiring: true, reason: "unsafe_to_trim", count: 0 }], retiringElsewhere: true })
-    expect(await screen.findByText(/「習い事」: Google 側では、このシリーズが今後も新しい回を作ります。.*未解決のままにしています。.*Google カレンダーでシリーズに終了日を設定し/)).toBeInTheDocument()
+    expect(await screen.findByText(/「習い事」: Google 側では、このシリーズが今後も新しい回を作ります。.*未解決のままにしています。.*Google カレンダーでシリーズに今日から 1 年以内の終了日を設定し/)).toBeInTheDocument()
     expect(screen.getByText(/以前に接続していた Google アカウントの専用カレンダー/)).toBeInTheDocument()
   })
   it("shows nothing for a stopped series, and the generic text while no reason is known", async () => {
