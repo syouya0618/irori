@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useEffectEvent } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { ChevronDown, ChevronUp, Loader2 } from "lucide-react"
-import type { GoogleExportStatus } from "@/lib/google/export-sync"
+import type { GoogleExportStatus, SeriesStopStatus } from "@/lib/google/export-sync"
 
 import type { Json } from "@/lib/types/database"
 
@@ -17,6 +17,25 @@ function describeConflict(doc: Json) {
   const recurrence = rule && typeof rule === "object" && !Array.isArray(rule) && Array.isArray(rule.lines)
     ? " · 繰り返し " + rule.lines.join(" / ") + " (" + rule.startZone + " / " + rule.endZone + ")" : ""
   return String(doc.title ?? "") + " · " + (timing.start ? timing.start + " 〜 " + timing.end : at(timing.startAt) + " 〜 " + at(timing.endAt)) + recurrence
+}
+
+// 削除したシリーズの「将来の回を止める」処理が保留された理由。止められない時は消さずに理由を出す。
+const STOP_MESSAGES: Record<string, (count: number) => string> = {
+  unconfirmed_exception: n => `Google 側で個別に変更された回が${n ? ` ${n} 件` : ""}あります。内容を確かめるまで、将来の回は止めていません。競合の欄から選んでください。`,
+  unsettled_occurrence: n => `まだ確認していない回が${n ? ` ${n} 件` : ""}あります。次の同期で確かめ直します。`,
+  listing_incomplete: () => "Google の予定を最後まで読み切れなかったため、将来の回は止めていません。",
+  listing_unverified: () => "Google の一覧と個別の回の記録が一致しないため、安全のため将来の回は止めていません。",
+  master_changed: () => "シリーズが Google 側で変更されました。変更を確かめるまで、将来の回は止めていません。",
+  changed_during_check: () => "確認中に予定が変わりました。次の同期で確かめ直します。",
+  unsupported_rule: () => "この繰り返しの規則は自動で終わらせられません。Google カレンダーでシリーズに終了日を設定してください。",
+  possible_loss: n => `将来の回は止めました。ただし停止と同時に Google 側で変更された回${n ? ` ${n} 件` : ""}が失われた可能性があります。Google カレンダーで確かめてください。`,
+}
+
+function describeStop(stop: SeriesStopStatus) {
+  const name = stop.title ? `「${stop.title}」` : "削除した繰り返し予定"
+  const reason = stop.reason ? STOP_MESSAGES[stop.reason]?.(stop.count) : null
+  if (!stop.retiring) return reason ? name + ": " + reason : null
+  return name + ": " + (reason ?? "個別の回を確認中です。Google 側にシリーズが残っているため、全件の削除は未完了です。")
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -141,7 +160,12 @@ export function GoogleExportControls({ connectionId }: { connectionId: string })
           {status && (
             <>
               <p role="status" className="text-sm font-medium">{!status.enabled ? "同期停止中" : !status.permission ? "再認証が必要" : status.conflicts?.length ? "競合あり" : status.busy ? "同期中" : status.lastError === "failed" ? "通信または同期に失敗" : status.pending || !status.lastSyncedAt || status.lastError ? "未同期" : "同期済み"}</p>
-              {status.retiring && <p role="status">繰り返しの個別回を確認中です。Google 側にシリーズが残っているため、全件の削除は未完了です。</p>}
+              {status.retiring && !status.stops?.some(stop => stop.retiring) && <p role="status" className="text-sm">繰り返しの個別回を確認中です。Google 側にシリーズが残っているため、全件の削除は未完了です。</p>}
+              {status.stops?.map((stop, index) => {
+                const text = describeStop(stop)
+                return text ? <p key={index} role="status" className="text-sm">{text}</p> : null
+              })}
+              {status.retiringElsewhere && <p role="status" className="text-sm">以前に接続していた Google アカウントの専用カレンダーで、削除した繰り返し予定の停止が終わっていません。同じアカウントで再接続すると続きを処理します。</p>}
               {status.conflicts?.map(conflict => (
                 <div key={conflict.id} className="grid gap-2 rounded-md border p-3">
                   <p>変更が競合しています。反映する内容を選んでください。</p>

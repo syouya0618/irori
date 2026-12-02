@@ -77,3 +77,68 @@ describe("managed sync worker",()=>{
     expect(rpc.mock.calls[2][1]).toMatchObject({p_master:true,p_etag:"v1",p_doc:doc})
   })
 })
+
+describe("retired series in the worker",()=>{
+  const master={id:"gmaster",etag:"v9",summary:"習い事",recurrence:["RRULE:FREQ=WEEKLY;UNTIL=20271202T145959Z"],
+    start:{dateTime:"2026-11-02T01:00:00.000Z",timeZone:"Asia/Tokyo"},end:{dateTime:"2026-11-02T02:00:00.000Z",timeZone:"Asia/Tokyo"}}
+  const exchanges=(rpc: ReturnType<typeof fixture>["rpc"])=>rpc.mock.calls.filter(call=>call[0]==="google_managed_exchange")
+  const run=async(context:(id:string)=>object, incoming={remote_id:"gmaster",cancelled:false,queued_at:"q"}, get:object=master)=>{
+    const f=fixture([incoming],context)
+    f.api.mockResolvedValueOnce(Response.json({items:[],nextSyncToken:"s2"})).mockResolvedValue(Response.json(get))
+    await syncManaged(f.db,target,"lease",f.api,async()=>{}).catch(()=>undefined)
+    return f
+  }
+  it("leaves a master stopped at the same version alone, but exchanges any other version",async()=>{
+    const same=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:"v9"}))
+    expect(exchanges(same.rpc)).toEqual([])
+    expect(same.ack).toHaveBeenCalled()
+    const other=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:"v8"}))
+    expect(exchanges(other.rpc)).toHaveLength(1)
+  })
+  it("does not read its own landed trim as a Google edit",async()=>{
+    const plan={etag:"v1",lines:["RRULE:FREQ=WEEKLY;UNTIL=20271202T145959Z"],cut:"2027-12-02T15:00:00.000Z",allDay:false,knownCancelled:[]}
+    const landed=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:plan}))
+    expect(exchanges(landed.rpc)).toEqual([])
+    // Control: a different recurrence is someone else's edit and goes to the exchange.
+    const foreign=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:{...plan,lines:["RRULE:FREQ=DAILY"]}}))
+    expect(exchanges(foreign.rpc)).toHaveLength(1)
+  })
+  it("drops a cancellation irori never knew in a retired series, but not in a live one",async()=>{
+    const child={id:"gmaster_20280103T010000Z",etag:"c1",status:"cancelled",recurringEventId:"gmaster",originalStartTime:{dateTime:"2028-01-03T01:00:00.000Z"}}
+    const responses=(f: ReturnType<typeof fixture>)=>f.api.mockResolvedValueOnce(Response.json({items:[],nextSyncToken:"s2"}))
+      .mockResolvedValueOnce(Response.json(child)).mockResolvedValueOnce(Response.json(master))
+    const retired=fixture([{remote_id:child.id,cancelled:true,queued_at:"q"}],id=>id==="gmaster" ? {kind:"master",series:"s",retired:true,active:false,stoppedEtag:"v9"} : {})
+    responses(retired)
+    await syncManaged(retired.db,target,"lease",retired.api,async()=>{})
+    expect(exchanges(retired.rpc)).toEqual([])
+    expect(retired.ack).toHaveBeenCalled()
+    const active=fixture([{remote_id:child.id,cancelled:true,queued_at:"q"}],id=>id==="gmaster" ? {kind:"master",series:"s",retired:false,active:true} : {})
+    active.rpc.mockResolvedValue({data:{action:"none"},error:null})
+    responses(active)
+    await syncManaged(active.db,target,"lease",active.api,async()=>{}).catch(()=>undefined)
+    expect(exchanges(active.rpc).map(call=>call[1].p_remote)).toContain(child.id)
+  })
+  it("starts the stop only after the queue drained",async()=>{
+    const runWith=async(outstanding: number)=>{
+      const rpc=vi.fn().mockResolvedValue({data:{ready:false,reason:"children_unsettled"},error:null})
+      const from=(table:string)=>{
+        const eqs:Record<string,unknown>={}
+        let head=false
+        const result=()=>{
+          if (head) return {data:null,error:null,count:table!=="google_managed_events" ? 0 : eqs.retired_master ? 1 : outstanding}
+          return {data:table==="google_managed_events" && eqs.retired_master ? [{remote_id:"gmaster"}] : [],error:null,count:null}
+        }
+        const chain={eq:(k:string,v:unknown)=>{eqs[k]=v;return chain},order:()=>chain,limit:()=>result(),
+          then:(resolve:(value:unknown)=>unknown)=>resolve(result())}
+        return {select:(_:string,opts?:{head?:boolean})=>{head=Boolean(opts?.head);return chain}}
+      }
+      const api=vi.fn().mockResolvedValueOnce(Response.json({id:"dedicated",description:exportDescription("owner")}))
+        .mockResolvedValueOnce(Response.json({items:[],nextSyncToken:"s2"}))
+      const db={rpc,from} as unknown as SupabaseClient<Database>
+      expect(await syncManaged(db,target,"lease",api,async()=>{})).toBe(false)
+      return rpc.mock.calls.filter(call=>call[0]==="google_managed_stop_plan").map(call=>call[1].p_remote)
+    }
+    expect(await runWith(0)).toEqual(["gmaster"])
+    expect(await runWith(1)).toEqual([])
+  })
+})

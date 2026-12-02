@@ -23,9 +23,32 @@ export interface GoogleExportStatus {
   busy: boolean
   lastSyncedAt: string | null
   retiring?: boolean
+  /** Per retired series: why stopping its future occurrences is withheld, or what to check after the stop. */
+  stops?: SeriesStopStatus[]
+  /** A calendar of this member that this connection no longer reaches still has a series that has not stopped. */
+  retiringElsewhere?: boolean
   conflicts?: ManagedConflict[]
   pending?: boolean
   lastError: string | null
+}
+export interface SeriesStopStatus {
+  title: string | null
+  retiring: boolean
+  reason: string | null
+  count: number
+}
+function readStops(value: unknown): SeriesStopStatus[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(raw => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return []
+    const row = raw as Record<string, unknown>
+    return [{
+      title: typeof row.title === "string" ? row.title : null,
+      retiring: row.retiring === true,
+      reason: typeof row.reason === "string" ? row.reason : null,
+      count: typeof row.count === "number" && Number.isFinite(row.count) ? row.count : 0,
+    }]
+  })
 }
 class ExportFailure extends Error {
   constructor(readonly code: ErrorCode) { super(code) }
@@ -96,6 +119,8 @@ export async function getGoogleExportStatus(supabase: Db, owner: GoogleTokenOwne
     if (error || !data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.conflicts)) throw new ExportFailure("failed")
     status.conflicts = data.conflicts as ManagedConflict[]
     status.retiring = data.retiring === true
+    status.stops = readStops(data.stops)
+    status.retiringElsewhere = data.retiringElsewhere === true
     status.pending = data.pending === true || status.retiring
   }
   return status

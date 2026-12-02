@@ -1,0 +1,87 @@
+BEGIN;
+SELECT plan(31);
+INSERT INTO households(id,name) VALUES('11000000-0000-4000-8000-000000000001','stop fixture');
+INSERT INTO auth.users(id,email) VALUES('21000000-0000-4000-8000-000000000001','stop-one@example.test'),('21000000-0000-4000-8000-000000000002','stop-two@example.test');
+UPDATE profiles SET household_id='11000000-0000-4000-8000-000000000001',is_approved=true,role='member'
+ WHERE id IN ('21000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000002');
+INSERT INTO google_connections(id,user_id,household_id,google_account_id,google_email)
+ SELECT id,id,household_id,id::text,'stop@example.test' FROM profiles WHERE household_id='11000000-0000-4000-8000-000000000001';
+INSERT INTO google_calendar_exports(connection_id,household_id,calendar_id,enabled,bidirectional,lease_until)
+ SELECT id,household_id,google_account_id,true,true,now()+interval '10 minutes' FROM google_connections WHERE household_id='11000000-0000-4000-8000-000000000001';
+INSERT INTO google_managed_calendars(calendar_id,household_id,user_id,google_account_id,marker)
+ SELECT google_account_id,household_id,user_id,google_account_id,id FROM google_connections WHERE household_id='11000000-0000-4000-8000-000000000001';
+UPDATE google_managed_calendars SET window_start=current_date-90,window_end=current_date+366 WHERE household_id='11000000-0000-4000-8000-000000000001';
+
+CREATE FUNCTION pg_temp.cal() RETURNS text LANGUAGE sql AS $$ SELECT '21000000-0000-4000-8000-000000000001'::text $$;
+CREATE FUNCTION pg_temp.lease() RETURNS timestamptz LANGUAGE sql AS $$ SELECT now()+interval '10 minutes' $$;
+CREATE FUNCTION pg_temp.day_doc(title text) RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('title',title,'timing',jsonb_build_object('start',current_date+1,'end',current_date+1))
+$$;
+CREATE FUNCTION pg_temp.master_doc(lines jsonb) RETURNS jsonb LANGUAGE sql AS $$
+ SELECT pg_temp.day_doc('週1の習い事')||jsonb_build_object('rule',jsonb_build_object('lines',lines,'startZone','Asia/Tokyo','endZone','Asia/Tokyo'))
+$$;
+CREATE FUNCTION pg_temp.record(step text,payload jsonb) RETURNS boolean LANGUAGE sql AS $$
+ SELECT google_managed_stop_record(pg_temp.cal(),pg_temp.lease(),'g-stop-master',step,payload)
+$$;
+CREATE FUNCTION pg_temp.plan() RETURNS jsonb LANGUAGE sql AS $$
+ SELECT google_managed_stop_plan(pg_temp.cal(),pg_temp.lease(),'g-stop-master')
+$$;
+
+SELECT ok(NOT has_function_privilege('anon','google_managed_stop_plan(text,timestamptz,text)','EXECUTE')
+  AND NOT has_function_privilege('authenticated','google_managed_stop_plan(text,timestamptz,text)','EXECUTE'),'stop plan is worker-only');
+SELECT ok(NOT has_function_privilege('anon','google_managed_stop_record(text,timestamptz,text,text,jsonb)','EXECUTE')
+  AND NOT has_function_privilege('authenticated','google_managed_stop_record(text,timestamptz,text,text,jsonb)','EXECUTE'),'stop record is worker-only');
+SELECT ok(has_function_privilege('service_role','google_managed_stop_record(text,timestamptz,text,text,jsonb)','EXECUTE'),'the worker may record a stop');
+SELECT ok(public.google_managed_sync_ready(),'readiness requires the stop RPC');
+
+-- A Google-created endless series with one materialized occurrence.
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-stop-master','present',pg_temp.master_doc('["RRULE:FREQ=WEEKLY"]'),'g1',null,
+ '41000000-0000-4000-8000-000000000009',true)->>'action','none','Google master creates the family series');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-stop-1','present',pg_temp.day_doc('週1の習い事'),'i1',null,
+ '41000000-0000-4000-8000-000000000009',false,(current_date+1)::text)->>'action','none','its occurrence becomes a native event');
+SELECT is((pg_temp.plan())->>'reason','not_retiring','a live series is not stopped');
+
+-- The family deletes the series after reviewing it.
+SELECT set_config('request.jwt.claim.sub','21000000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"sub":"21000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+CREATE TEMP TABLE reviewed AS SELECT e.id,e.updated_at,e.series_id,public.calendar_series_revision(e.series_id) AS revision
+ FROM calendar_events e WHERE e.series_id='41000000-0000-4000-8000-000000000009';
+SELECT is((SELECT count(*) FROM delete_managed_calendar_series((SELECT series_id FROM reviewed),(SELECT id FROM reviewed),(SELECT updated_at FROM reviewed),(SELECT revision FROM reviewed))),1::bigint,'reviewed series deletion removes the occurrence');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-stop-master','present',pg_temp.master_doc('["RRULE:FREQ=WEEKLY"]'),'g1',null,
+ '41000000-0000-4000-8000-000000000009',true)->>'action','none','the master is retired, never deleted');
+SELECT ok((SELECT retired_master FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-master'),'master marked retiring');
+SELECT is((pg_temp.plan())->>'reason','children_unsettled','the stop waits for the occurrence cancellation');
+
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-stop-1','present',pg_temp.day_doc('週1の習い事'),'i1',null,
+ '41000000-0000-4000-8000-000000000009',false,(current_date+1)::text)->>'action','delete','the occurrence is cancelled through its own ETag');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-stop-1','cancelled',NULL,'i2',null,
+ '41000000-0000-4000-8000-000000000009',false,(current_date+1)::text)->>'action','none','the cancellation is acknowledged');
+SELECT is((pg_temp.plan())->>'ready','true','settled children make the stop ready');
+SELECT is((pg_temp.plan())->>'etag','g1','the plan carries the master version recorded at retirement');
+SELECT is((pg_temp.plan())->'children',('[{"remote":"g-stop-1","bound":true,"anchor":"'||(current_date+1)||'","cancelled":true,"kept":false,"etag":"i2"}]')::jsonb,'the cancelled occurrence is listed for the positive control');
+
+INSERT INTO google_legacy_series VALUES(pg_temp.cal(),'41000000-0000-4000-8000-000000000009');
+SELECT is((pg_temp.plan())->>'reason','legacy','a #278 single-event copy is never trimmed');
+DELETE FROM google_legacy_series WHERE calendar_id=pg_temp.cal();
+
+SELECT ok(NOT pg_temp.record('plan','{"etag":"other","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991231"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a plan for another master version is refused');
+SELECT ok(pg_temp.record('plan','{"etag":"g1","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991231"],"cut":"2099-12-31","allDay":true,"knownCancelled":["g-stop-1"]}'),'the plan is durable before the trim');
+SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->'stopPlan'->>'etag','g1','the worker can recognise its own landed trim');
+
+SELECT ok(pg_temp.record('withhold','{"reason":"unconfirmed_exception","count":1,"enqueue":["g-stop-far"]}'),'a withheld stop is recorded');
+SELECT ok(EXISTS(SELECT 1 FROM google_managed_inbox WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-far'),'an unconfirmed occurrence goes back to the queue');
+SELECT is((SELECT s->>'reason' FROM jsonb_array_elements(google_managed_status('21000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001')->'stops') s),
+ 'unconfirmed_exception','the owner sees why the stop is withheld');
+SELECT throws_ok($$SELECT pg_temp.record('withhold','{"reason":"anything"}')$$,'P0001','invalid stop reason','reasons are an allowlist');
+SELECT throws_ok($$SELECT pg_temp.record('withhold',jsonb_build_object('reason','listing_incomplete','enqueue',(SELECT jsonb_agg(n::text) FROM generate_series(1,251) n)))$$,
+ 'P0001','invalid stop enqueue','the queue cannot be flooded through a stop record');
+
+SELECT ok(NOT pg_temp.record('stopped','{"etag":"g2","doc":{"title":"x"}}'),'a stop result without a rule is refused');
+SELECT ok(pg_temp.record('stopped',jsonb_build_object('etag','g2','doc',pg_temp.master_doc('["RRULE:FREQ=WEEKLY;UNTIL=20991231"]'))),'the verified trim is recorded');
+SELECT is((SELECT jsonb_build_array(retired_master,stopped_etag,etag,stop_plan IS NULL,stop_note IS NULL) FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-master'),
+ '[false,"g2","g2",true,true]'::jsonb,'the series is stopped at the trimmed version');
+SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->>'stoppedEtag','g2','the same version is never re-retired');
+SELECT ok(NOT pg_temp.record('plan','{"etag":"g2","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a stopped series accepts no new plan');
+SELECT throws_ok($$SELECT google_managed_stop_plan(pg_temp.cal(),now()+interval '11 minutes','g-stop-master')$$,'P0002',NULL,'a stale lease cannot read the plan');
+SELECT * FROM finish();
+ROLLBACK;

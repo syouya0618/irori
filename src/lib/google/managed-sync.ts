@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database, Json } from "@/lib/types/database"
 import type { GoogleTokenOwner } from "./token-store"
 import { googleEventObservation, googleFields, managedSeriesId } from "./managed-events"
+import { sameRecurrence, stopRetiredSeries } from "./series-stop"
 import { EXPORT_MARKER, EXPORT_SHARED_MARKER, EXPORT_SHARED_VALUE, exportDescription, type ExportRemoteEvent } from "@/lib/domain/google-calendar-export"
 import { shiftYmd, todayJstString } from "@/lib/utils/date-jst"
 
@@ -92,6 +93,15 @@ async function processEvent(ctx: Lease, requestedId: string, listedCancelled=fal
     item = await response.json() as Wire
     if (item?.id !== id) throw new Error("invalid event identity")
   } else if (![404,410].includes(response.status)) throw new Error("event lookup failed")
+  if (context.kind==="master" && context.retired===true && item && item.status!=="cancelled") {
+    // A master already stopped at this exact version needs nothing more.
+    if (typeof context.stoppedEtag==="string" && context.stoppedEtag===item.etag) return
+    // Our own trim whose reply was lost: the stop step recognises and records it.
+    // Exchanging it here would read our write as a conflicting Google edit.
+    const plan=context.stopPlan
+    if (plan && typeof plan==="object" && !Array.isArray(plan) && Array.isArray(plan.lines) && item.etag!==plan.etag &&
+        sameRecurrence(item.recurrence,plan.lines)) return
+  }
   const master=Boolean(item?.recurrence || context.kind==="master")
   let seriesId=typeof context.series==="string" ? context.series : master ? managedSeriesId(ctx.calendar,id) : null
   const parentId = item?.recurringEventId ?? (context.kind === "instance" && typeof context.master === "string" ? context.master : null)
@@ -105,6 +115,10 @@ async function processEvent(ctx: Lease, requestedId: string, listedCancelled=fal
       parent=await seriesContext(ctx,parentId)
     }
     if (parent.kind==="master" && parent.active===false && parent.retired!==true) throw new ParentConflict("series decision pending")
+    // A cancellation irori never knew, in a series the family deleted (for
+    // example an occurrence past the window that the stop cancelled or trimmed),
+    // carries no data. Each spouse's calendar stops its own copy.
+    if (parent.kind==="master" && parent.retired===true && context.kind===undefined && (!item || item.status==="cancelled")) return
     if (typeof parent.series!=="string" || (!item?.originalStartTime && typeof context.anchor!=="string")) throw new Error("missing occurrence identity")
     seriesId=parent.series
   }
@@ -204,13 +218,29 @@ export async function syncManaged(db: Db, target: Target, lease: string, api: Ap
     if (Date.now()-started > 15_000) break
   }
   if (failure) throw failure
-  const [outstanding,received,retiring] = await Promise.all([
-    db.from("google_managed_events").select("event_id",{head:true,count:"exact"}).eq("calendar_id",calendar).eq("pending",true),
-    db.from("google_managed_inbox").select("remote_id",{head:true,count:"exact"}).eq("calendar_id",calendar),
-    db.from("google_managed_events").select("event_id",{head:true,count:"exact"}).eq("calendar_id",calendar).eq("retired_master",true),
-  ])
-  if (outstanding.error || received.error || outstanding.count===null || received.count===null || retiring.error || retiring.count===null) throw new Error("queue verification failed")
-  return !next && outstanding.count===0 && received.count===0 && retiring.count===0
+  const counts = async () => {
+    const [outstanding,received,retiring] = await Promise.all([
+      db.from("google_managed_events").select("event_id",{head:true,count:"exact"}).eq("calendar_id",calendar).eq("pending",true),
+      db.from("google_managed_inbox").select("remote_id",{head:true,count:"exact"}).eq("calendar_id",calendar),
+      db.from("google_managed_events").select("event_id",{head:true,count:"exact"}).eq("calendar_id",calendar).eq("retired_master",true),
+    ])
+    if (outstanding.error || received.error || outstanding.count===null || received.count===null || retiring.error || retiring.count===null) throw new Error("queue verification failed")
+    return {outstanding:outstanding.count,received:received.count,retiring:retiring.count}
+  }
+  let state = await counts()
+  // Stop retired series only once this calendar's queue is drained, so every
+  // occurrence decision the stop depends on has been made in this pass.
+  if (!next && state.outstanding===0 && state.received===0 && state.retiring>0 && Date.now()-started <= 15_000) {
+    const masters = await db.from("google_managed_events").select("remote_id").eq("calendar_id",calendar).eq("retired_master",true)
+      .order("queued_at").order("event_id").limit(3)
+    if (masters.error) throw new Error("retiring series unavailable")
+    for (const row of masters.data) {
+      await stillMember()
+      await stopRetiredSeries(ctx,row.remote_id)
+    }
+    state = await counts()
+  }
+  return !next && state.outstanding===0 && state.received===0 && state.retiring===0
 }
 
 export type ManagedConflict = { id: string; local: Json; google: Json; protected: boolean; legacy_missing?: boolean }
