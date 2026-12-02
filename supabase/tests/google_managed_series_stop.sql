@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(31);
+SELECT plan(33);
 INSERT INTO households(id,name) VALUES('11000000-0000-4000-8000-000000000001','stop fixture');
 INSERT INTO auth.users(id,email) VALUES('21000000-0000-4000-8000-000000000001','stop-one@example.test'),('21000000-0000-4000-8000-000000000002','stop-two@example.test');
 UPDATE profiles SET household_id='11000000-0000-4000-8000-000000000001',is_approved=true,role='member'
@@ -64,9 +64,10 @@ INSERT INTO google_legacy_series VALUES(pg_temp.cal(),'41000000-0000-4000-8000-0
 SELECT is((pg_temp.plan())->>'reason','legacy','a #278 single-event copy is never trimmed');
 DELETE FROM google_legacy_series WHERE calendar_id=pg_temp.cal();
 
-SELECT ok(NOT pg_temp.record('plan','{"etag":"other","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991231"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a plan for another master version is refused');
-SELECT ok(pg_temp.record('plan','{"etag":"g1","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991231"],"cut":"2099-12-31","allDay":true,"knownCancelled":["g-stop-1"]}'),'the plan is durable before the trim');
-SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->'stopPlan'->>'etag','g1','the worker can recognise its own landed trim');
+SELECT ok(NOT pg_temp.record('plan','{"etag":"other","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a plan for another master version is refused');
+SELECT ok(NOT pg_temp.record('plan','{"etag":"g1","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991231"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a plan that would rewrite the master is refused');
+SELECT ok(pg_temp.record('plan','{"etag":"g1","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":["g-stop-far-plain"]}'),'the plan is durable before the occurrence cancellations');
+SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->'stopPlan'->>'etag','g1','the plan is visible to the worker');
 
 SELECT ok(pg_temp.record('withhold','{"reason":"unconfirmed_exception","count":1,"enqueue":["g-stop-far"]}'),'a withheld stop is recorded');
 SELECT ok(EXISTS(SELECT 1 FROM google_managed_inbox WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-far'),'an unconfirmed occurrence goes back to the queue');
@@ -76,12 +77,13 @@ SELECT throws_ok($$SELECT pg_temp.record('withhold','{"reason":"anything"}')$$,'
 SELECT throws_ok($$SELECT pg_temp.record('withhold',jsonb_build_object('reason','listing_incomplete','enqueue',(SELECT jsonb_agg(n::text) FROM generate_series(1,251) n)))$$,
  'P0001','invalid stop enqueue','the queue cannot be flooded through a stop record');
 
-SELECT ok(NOT pg_temp.record('stopped','{"etag":"g2","doc":{"title":"x"}}'),'a stop result without a rule is refused');
-SELECT ok(pg_temp.record('stopped',jsonb_build_object('etag','g2','doc',pg_temp.master_doc('["RRULE:FREQ=WEEKLY;UNTIL=20991231"]'))),'the verified trim is recorded');
+SELECT ok(NOT pg_temp.record('stopped','{"etag":"g1","doc":{"title":"x"}}'),'a stop result without a rule is refused');
+SELECT ok(NOT pg_temp.record('stopped',jsonb_build_object('etag','g2','doc',pg_temp.master_doc('["RRULE:FREQ=WEEKLY;UNTIL=20991231"]'))),'a stop at a master version irori did not retire is refused');
+SELECT ok(pg_temp.record('stopped',jsonb_build_object('etag','g1','doc',pg_temp.master_doc('["RRULE:FREQ=WEEKLY;COUNT=4"]'))),'a series that no longer generates is recorded as stopped');
 SELECT is((SELECT jsonb_build_array(retired_master,stopped_etag,etag,stop_plan IS NULL,stop_note IS NULL) FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-master'),
- '[false,"g2","g2",true,true]'::jsonb,'the series is stopped at the trimmed version');
-SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->>'stoppedEtag','g2','the same version is never re-retired');
-SELECT ok(NOT pg_temp.record('plan','{"etag":"g2","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a stopped series accepts no new plan');
+ '[false,"g1","g1",true,true]'::jsonb,'the series is stopped at the unchanged master version');
+SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->>'stoppedEtag','g1','the same version is never re-retired');
+SELECT ok(NOT pg_temp.record('plan','{"etag":"g1","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a stopped series accepts no new plan');
 SELECT throws_ok($$SELECT google_managed_stop_plan(pg_temp.cal(),now()+interval '11 minutes','g-stop-master')$$,'P0002',NULL,'a stale lease cannot read the plan');
 SELECT * FROM finish();
 ROLLBACK;

@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database, Json } from "@/lib/types/database"
 import type { GoogleTokenOwner } from "./token-store"
 import { googleEventObservation, googleFields, managedSeriesId } from "./managed-events"
-import { sameRecurrence, stopRetiredSeries } from "./series-stop"
+import { stopRetiredSeries } from "./series-stop"
 import { EXPORT_MARKER, EXPORT_SHARED_MARKER, EXPORT_SHARED_VALUE, exportDescription, type ExportRemoteEvent } from "@/lib/domain/google-calendar-export"
 import { shiftYmd, todayJstString } from "@/lib/utils/date-jst"
 
@@ -93,15 +93,9 @@ async function processEvent(ctx: Lease, requestedId: string, listedCancelled=fal
     item = await response.json() as Wire
     if (item?.id !== id) throw new Error("invalid event identity")
   } else if (![404,410].includes(response.status)) throw new Error("event lookup failed")
-  if (context.kind==="master" && context.retired===true && item && item.status!=="cancelled") {
-    // A master already stopped at this exact version needs nothing more.
-    if (typeof context.stoppedEtag==="string" && context.stoppedEtag===item.etag) return
-    // Our own trim whose reply was lost: the stop step recognises and records it.
-    // Exchanging it here would read our write as a conflicting Google edit.
-    const plan=context.stopPlan
-    if (plan && typeof plan==="object" && !Array.isArray(plan) && Array.isArray(plan.lines) && item.etag!==plan.etag &&
-        sameRecurrence(item.recurrence,plan.lines)) return
-  }
+  // A master already stopped at this exact version needs nothing more.
+  if (context.kind==="master" && context.retired===true && item && item.status!=="cancelled" &&
+      typeof context.stoppedEtag==="string" && context.stoppedEtag===item.etag) return
   const master=Boolean(item?.recurrence || context.kind==="master")
   let seriesId=typeof context.series==="string" ? context.series : master ? managedSeriesId(ctx.calendar,id) : null
   const parentId = item?.recurringEventId ?? (context.kind === "instance" && typeof context.master === "string" ? context.master : null)

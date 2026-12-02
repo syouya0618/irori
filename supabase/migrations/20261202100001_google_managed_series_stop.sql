@@ -4,13 +4,16 @@
 -- occurrence through its own ETag and keeping the master, because a physical
 -- master DELETE would discard exceptions a spouse edited in Google. A master
 -- without an end therefore kept generating occurrences past the sync window and
--- the deletion never completed. The worker now trims the master with UNTIL
--- (src/lib/google/series-stop.ts) once a complete enumeration proves that no
--- unconfirmed exception lies at or after the cut. These columns and RPCs make
--- that trim durable, resumable after a lost reply, and visible to the owner.
+-- the deletion never completed. The worker still never writes the master: no
+-- write to it can be conditional on its exceptions (docs/runbooks/google-series-stop.md).
+-- After a complete enumeration (src/lib/google/series-stop.ts) it either finishes
+-- with per-occurrence ETag cancellations, or records why the series stays
+-- unresolved (for an endless series: `unsafe_to_trim`, the owner sets an end date
+-- in Google). These columns and RPCs make that state durable and visible.
 ALTER TABLE public.google_managed_events
   -- Intent written before any Google write: {etag, lines, cut, allDay, knownCancelled}.
-  -- etag is the master version recorded at retirement; lines NULL means no trim was needed.
+  -- etag is the master version recorded at retirement. lines is always NULL:
+  -- the master is never written, so the version must be unchanged at the stop.
   ADD COLUMN stop_plan jsonb,
   -- Master version after a verified stop. The same version is never re-retired.
   ADD COLUMN stopped_etag text,
@@ -62,7 +65,7 @@ BEGIN
    RAISE EXCEPTION 'invalid stop record';
  END IF;
  IF p_payload ? 'reason' AND coalesce(p_payload->>'reason','') NOT IN ('unconfirmed_exception','unsettled_occurrence','listing_incomplete',
-   'listing_unverified','master_changed','changed_during_check','unsupported_rule','possible_loss') THEN
+   'listing_unverified','master_changed','changed_during_check','unsupported_rule','unsafe_to_trim') THEN
    RAISE EXCEPTION 'invalid stop reason';
  END IF;
  IF p_payload ? 'enqueue' AND (jsonb_typeof(p_payload->'enqueue') IS DISTINCT FROM 'array' OR jsonb_array_length(p_payload->'enqueue')>250) THEN
@@ -80,7 +83,8 @@ BEGIN
  IF p_step='plan' THEN
    IF p_payload->>'etag' IS DISTINCT FROM m.etag OR jsonb_typeof(p_payload->'knownCancelled') IS DISTINCT FROM 'array'
       OR jsonb_typeof(p_payload->'allDay') IS DISTINCT FROM 'boolean' OR nullif(p_payload->>'cut','') IS NULL
-      OR coalesce(jsonb_typeof(p_payload->'lines'),'missing') NOT IN ('array','null') THEN
+      OR coalesce(jsonb_typeof(p_payload->'lines'),'missing')<>'null' THEN
+     -- A plan that would rewrite the master's recurrence is refused here as well.
      RETURN false;
    END IF;
    UPDATE public.google_managed_events SET stop_plan=p_payload-'enqueue',stop_note=NULL WHERE calendar_id=p_calendar AND event_id=m.event_id;
@@ -93,8 +97,8 @@ BEGIN
       OR NOT (p_payload->'doc' ? 'rule') THEN
      RETURN false;
    END IF;
-   -- Without a trim the master must still be the version retirement recorded.
-   IF jsonb_typeof(m.stop_plan->'lines') IS DISTINCT FROM 'array' AND p_payload->>'etag' IS DISTINCT FROM m.etag THEN RETURN false; END IF;
+   -- The master is never written, so it must still be the version retirement recorded.
+   IF p_payload->>'etag' IS DISTINCT FROM m.etag THEN RETURN false; END IF;
    UPDATE public.google_managed_events SET retired_master=false,common=p_payload->'doc',etag=p_payload->>'etag',
      stopped_etag=p_payload->>'etag',stop_plan=NULL,stop_note=note,pending=false,intent=NULL,observed=NULL,conflict_id=NULL,choice=NULL
     WHERE calendar_id=p_calendar AND event_id=m.event_id;
@@ -106,7 +110,7 @@ REVOKE ALL ON FUNCTION public.google_managed_stop_record(text,timestamptz,text,t
 GRANT EXECUTE ON FUNCTION public.google_managed_stop_record(text,timestamptz,text,text,jsonb) TO service_role;
 
 -- Same as 20261126110001 plus the stop state of a master, so the worker can
--- recognise its own trim (lost reply) and a master it has already stopped.
+-- leave alone a master it has already stopped at that exact version.
 CREATE OR REPLACE FUNCTION public.google_managed_series_context(p_calendar text,p_lease timestamptz,p_remote text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE c public.google_managed_calendars; info jsonb;

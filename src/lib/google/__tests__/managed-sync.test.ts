@@ -95,13 +95,10 @@ describe("retired series in the worker",()=>{
     const other=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:"v8"}))
     expect(exchanges(other.rpc)).toHaveLength(1)
   })
-  it("does not read its own landed trim as a Google edit",async()=>{
-    const plan={etag:"v1",lines:["RRULE:FREQ=WEEKLY;UNTIL=20271202T145959Z"],cut:"2027-12-02T15:00:00.000Z",allDay:false,knownCancelled:[]}
-    const landed=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:plan}))
-    expect(exchanges(landed.rpc)).toEqual([])
-    // Control: a different recurrence is someone else's edit and goes to the exchange.
-    const foreign=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:{...plan,lines:["RRULE:FREQ=DAILY"]}}))
-    expect(exchanges(foreign.rpc)).toHaveLength(1)
+  it("sends an end date the owner set in Google to the exchange, even while a stop plan exists",async()=>{
+    const plan={etag:"v1",lines:null,cut:"2027-12-02T15:00:00.000Z",allDay:false,knownCancelled:[]}
+    const ended=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:plan}))
+    expect(exchanges(ended.rpc)).toHaveLength(1)
   })
   it("drops a cancellation irori never knew in a retired series, but not in a live one",async()=>{
     const child={id:"gmaster_20280103T010000Z",etag:"c1",status:"cancelled",recurringEventId:"gmaster",originalStartTime:{dateTime:"2028-01-03T01:00:00.000Z"}}
