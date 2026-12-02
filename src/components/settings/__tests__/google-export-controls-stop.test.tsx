@@ -28,6 +28,15 @@ describe("stop of a deleted recurring series", () => {
     expect(await screen.findByText(/削除した繰り返し予定: 将来の回は止めました。ただし停止と同時に Google 側で変更された回 1 件が失われた可能性があります/)).toBeInTheDocument()
     expect(screen.getByText(/以前に接続していた Google アカウントの専用カレンダー/)).toBeInTheDocument()
   })
+  it("never says a stopped series was not stopped", async () => {
+    await open({ ...base, retiring: false, stops: [
+      { title: "A", retiring: false, reason: "listing_incomplete", count: 0 },
+      { title: "B", retiring: false, reason: "unconfirmed_exception", count: 3 },
+    ] })
+    expect(await screen.findByText(/「A」: 将来の回は止めました。停止後の確認で Google の予定を読み切れず/)).toBeInTheDocument()
+    expect(screen.getByText("「B」: 将来の回は止めました。Google 側で個別に変更された回が 3 件残っています。競合の欄から選んでください。")).toBeInTheDocument()
+    expect(screen.queryByText(/止めていません/)).toBeNull()
+  })
   it("shows nothing for a series that stopped cleanly, and the generic text while no reason is known", async () => {
     await open({ ...base, retiring: true, pending: true, stops: [{ title: "旧", retiring: false, reason: null, count: 0 }] })
     expect(await screen.findByText(/繰り返しの個別回を確認中です/)).toBeInTheDocument()

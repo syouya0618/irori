@@ -102,7 +102,8 @@ function retiredSeries(input: { allDay?: boolean; recurrence?: string[]; start?:
   const master = fake.addMaster("gmaster", { summary: "習い事", start, recurrence: input.recurrence ?? ["RRULE:FREQ=WEEKLY"] })
   const windowEnd = input.windowEnd ?? WINDOW.end
   const last = allDay ? shiftYmd(windowEnd, -1) : Date.parse(windowEnd + "T00:00:00+09:00") - 1
-  const children: Child[] = fake.anchors(master, last).filter((_, index) => index !== input.skip).map(point => {
+  const first = allDay ? WINDOW.start : Date.parse(WINDOW.start + "T00:00:00+09:00")
+  const children: Child[] = fake.anchors(master, last).filter(point => point >= first).filter((_, index) => index !== input.skip).map(point => {
     const cancelled = fake.cancelOccurrence("gmaster", point)
     return { remote: cancelled.id, bound: true, anchor: iso(point), cancelled: true, kept: false, etag: cancelled.etag }
   })
@@ -150,6 +151,20 @@ describe("stopRetiredSeries", () => {
     expect(deletes.length).toBeGreaterThan(0)
     expect(deletes.every(w => w.ifMatch === `"g-${s.retiredEtag}-${w.path.split("gmaster_").pop()}"`)).toBe(true)
     expect(live(s.fake, FAR).map(event => event.id)).toEqual([edited.id])
+  })
+
+  it("lets an old edit before the window stay as history, but not one moved into the window", async () => {
+    const past = Date.parse("2026-03-09T01:00:00Z")
+    const history = retiredSeries({ start: Date.parse("2026-03-02T01:00:00Z") })
+    history.fake.editOccurrence("gmaster", past, { summary: "半年前に変えた回" })
+    expect(await stopRetiredSeries(history.io, "gmaster")).toEqual({ state: "stopped" })
+    expect(history.fake.events.get(history.fake.instanceId("gmaster", past))).toMatchObject({ status: "confirmed", summary: "半年前に変えた回" })
+
+    const moved = retiredSeries({ start: Date.parse("2026-03-02T01:00:00Z") })
+    const into = Date.parse("2026-12-10T01:00:00Z")
+    moved.fake.editOccurrence("gmaster", past, { start: { dateTime: new Date(into).toISOString() }, end: { dateTime: new Date(into + 3_600_000).toISOString() } })
+    expect(await stopRetiredSeries(moved.io, "gmaster")).toEqual({ state: "withheld", reason: "unconfirmed_exception" })
+    expect(moved.fake.writes()).toEqual([])
   })
 
   it("refuses to trim when the master changed in Google after retirement", async () => {

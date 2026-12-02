@@ -31,10 +31,20 @@ const STOP_MESSAGES: Record<string, (count: number) => string> = {
   possible_loss: n => `将来の回は止めました。ただし停止と同時に Google 側で変更された回${n ? ` ${n} 件` : ""}が失われた可能性があります。Google カレンダーで確かめてください。`,
 }
 
+// 停止は済んだが、事後の確認で見つかったこと。「止めていません」と読める文言は使わぬ。
+const STOPPED_MESSAGES: Record<string, (count: number) => string> = {
+  possible_loss: STOP_MESSAGES.possible_loss,
+  unconfirmed_exception: n => `将来の回は止めました。Google 側で個別に変更された回が${n ? ` ${n} 件` : ""}残っています。競合の欄から選んでください。`,
+  listing_incomplete: () => "将来の回は止めました。停止後の確認で Google の予定を読み切れず、失われた回が無いかは確かめられていません。Google カレンダーで確かめてください。",
+}
+
 function describeStop(stop: SeriesStopStatus) {
   const name = stop.title ? `「${stop.title}」` : "削除した繰り返し予定"
+  if (!stop.retiring) {
+    if (!stop.reason) return null
+    return name + ": " + (STOPPED_MESSAGES[stop.reason]?.(stop.count) ?? "将来の回は止めました。")
+  }
   const reason = stop.reason ? STOP_MESSAGES[stop.reason]?.(stop.count) : null
-  if (!stop.retiring) return reason ? name + ": " + reason : null
   return name + ": " + (reason ?? "個別の回を確認中です。Google 側にシリーズが残っているため、全件の削除は未完了です。")
 }
 

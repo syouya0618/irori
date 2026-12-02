@@ -357,9 +357,17 @@ export async function stopRetiredSeries(io: StopIo, remote: string): Promise<Sto
   }
   if (exceptions.some(item => anchorPoint(item, allDay) === null)) return withhold(io, remote, "listing_unverified")
 
-  // 2. Every live exception must be one the owner confirmed keeping, at that exact version.
+  // 2. Every live exception the trim or the deletion could touch must be one the
+  //    owner confirmed keeping, at that exact version. History wholly before the
+  //    window (original and actual start) is neither trimmed nor deleted.
+  const windowStartCut: Cut = allDay ? { allDay: true, date: plan.windowStart } : { allDay: false, at: Date.parse(jstDayStartIso(plan.windowStart)) }
+  const history = (item: SeriesWire) => {
+    const original = anchorPoint(item, allDay)
+    const actual = pointOf(item.start, allDay)
+    return original !== null && actual !== null && before(original, windowStartCut) && before(actual, windowStartCut)
+  }
   const kept = new Map(plan.children.filter(child => child.kept).map(child => [child.remote, child]))
-  const unconfirmed = exceptions.filter(item => item.status !== "cancelled" && kept.get(item.id!)?.etag !== item.etag)
+  const unconfirmed = exceptions.filter(item => item.status !== "cancelled" && !history(item) && kept.get(item.id!)?.etag !== item.etag)
   if (unconfirmed.length) {
     return withhold(io, remote, "unconfirmed_exception", { count: unconfirmed.length, enqueue: unconfirmed.map(item => item.id!) })
   }
