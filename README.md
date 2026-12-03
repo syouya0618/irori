@@ -4,6 +4,65 @@
 
 > 「irori」はリポジトリ／プロジェクトのコードネーム、「うちのログ」はアプリ名です。
 
+English: [README.en.md](./README.en.md)
+
+## はじめての方へ
+
+### デモ
+
+- **操作できるデモ**は準備中です。架空のデータだけを使い、保存はブラウザの中だけで完結する形を設計しています（[設計メモ](./docs/oss/demo-feasibility.md)）。
+- 運用者が自分の家族のために動かしている本番の配備は、デモではありません。公開もしていません。
+
+### 対象と対象外
+
+- **対象**
+  - 自分の家族のために、育児の記録・予定・家事を一つの PWA にまとめたい人。
+  - Next.js と Supabase を自分で用意して動かせる人（セルフホスト）。
+- **対象外**
+  - 多くの世帯に提供する SaaS としての運用。利用者の承認は、運用者の手作業です。
+  - 医療の判断。
+  - アレルギーの判定の保証。
+  - 家事の貢献度の順位。
+  - 一般の AI チャット。
+
+### 必要なもの（必須と任意）
+
+| 区分 | もの | 用途 | 無い時 |
+|---|---|---|---|
+| 必須 | Node.js 24（`.nvmrc`）と pnpm 10（`corepack enable`） | build と開発 | — |
+| 必須 | Supabase（Auth・Database・Realtime） | ログイン、全てのデータ、家族の間の即時の反映 | 動きません |
+| 手元で必須 | Docker と Supabase CLI | `supabase start` で手元に隔離した DB を立てる | Supabase の project を別に用意する |
+| 任意 | Vercel などの Next.js の配備先 | 家族の端末から使う | 手元でだけ動きます |
+| 任意 | Google OAuth（`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`） | Google カレンダーの読み取りの同期と、専用カレンダーへの一方向の共有 | 予定は irori の中だけで動きます |
+| 任意 | Web Push の鍵（`NEXT_PUBLIC_VAPID_PUBLIC_KEY` ほか）と cron の秘密（`CRON_SECRET` / `NOTIFY_CRON_SECRET`） | 予定のリマインダー、毎朝のまとめ | 通知は送られません |
+| 任意（既定 OFF） | Cloudflare Workers AI（`NEWS_AI_*` / `MEAL_AI_*`） | 地域ニュースの語の抽出、献立の希望の読み取り | 規則だけで全機能が動きます |
+
+### 費用（無料で使える条件と、使うほど増えるもの）
+
+- **前提**：Supabase と Vercel の無料枠の範囲で、一つの家族が使う規模を想定して作っています。
+- **注意**：各社の料金と制限は変わります。使う前に、公式の料金表を確かめてください。この README は、料金を保証しません。
+  - Supabase の無料の project は、使われぬ期間が続くと一時停止されることがあります。
+  - Vercel の Hobby は、個人で非商用に使う前提です。
+- **使うほど増えるもの**
+  - DB の容量と転送量（記録・予定・日記が増えるほど）
+  - cron の実行回数（通知・Google 同期）
+  - AI の呼び出し（既定 OFF。有効にした場合だけ）
+- **呼ばぬ経路**：有料の AI API には繋ぎません。
+
+### 手元での最短手順
+
+```bash
+corepack enable && pnpm install
+supabase start                        # Docker が必要。migration が手元の DB に当たる
+supabase status                       # 表示された API URL と anon key を次の .env.local に書く
+cp env.example .env.local             # 必須は NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY / NEXT_PUBLIC_APP_URL
+pnpm dev                              # http://localhost:3000
+```
+
+- **ログイン**：magic link のメールは、手元の Supabase の Mailpit（`supabase status` に URL が出ます）に届きます。
+- **最初の世帯**：利用者は運用者の承認が要ります（[承認の手順](./docs/runbooks/approvals.md)）。
+- **以降の操作**：導入・更新・バックアップ・エクスポート・削除は、[運用の手順](./docs/operations.md) を見てください。
+
 ## 現在地
 
 `main`（Next.js 版）は、育児ログ・予定・設定の主要機能を実装済みです。育児ログは授乳タイマーや週間サマリーまで含みます。起動時は育児ページ（`/baby`）が開き（設定で予定に変更可）、ボトムナビは 育児 / 予定 / 家事 / 設定 の 4 タブです（家事 `/chores` の下に ごみ・掃除・ごはん の入口を置きます）。
