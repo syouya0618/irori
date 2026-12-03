@@ -22,7 +22,7 @@ English: [operations.en.md](./operations.en.md)
    supabase db push                     # 適用し、履歴も CLI が書く。SQL Editor に貼らぬ
    ```
 
-3. **最初の運用者を決める。** 新しい利用者は、運用者の承認が無いと世帯を作れぬ。運用者の登録と承認の仕方は、[承認の手順](./runbooks/approvals.md) にある。
+3. **最初の運用者を決める。** 新しい利用者は、運用者の承認が無いと世帯を作れぬ。新しいインスタンスには、承認できる者がまだおらぬ。最初の利用者がログインした後に、[承認の手順](./runbooks/approvals.md) の「2.3 運用者の登録」の SQL で、自分を運用者として登録し、承認する。
 4. **Next.js を配備する**（例：Vercel）。
    - **環境変数**：`env.example` の名前のとおりに入れる。必須は次の 4 つ。任意のもの（Google・Push・AI）は、使う時だけ入れる。
      - `NEXT_PUBLIC_SUPABASE_URL`
@@ -32,7 +32,10 @@ English: [operations.en.md](./operations.en.md)
    - **region**：`vercel.json` は `hnd1`（東京）にしてある。Supabase の地域に合わせて変える。離れておると、毎回の往復が遅くなる。
    - **cron**：`vercel.json` の cron は、Google の同期を一日一回だけ走らせる。通知の cron は Supabase の pg_cron から呼ぶ（[通知 cron](./runbooks/notify-cron.md)）。
 5. **任意の機能**
-   - **Google**：Google Cloud で OAuth の client を作り、redirect の URI に `<NEXT_PUBLIC_APP_URL>/api/google/oauth/callback` を入れる。カレンダーの権限は Google の審査の対象になりうる。家族だけで使う間は、「テスト」の状態で、試験の利用者として家族を登録する運用になる。
+   - **Google**：Google Cloud で OAuth の client を作り、redirect の URI に `<NEXT_PUBLIC_APP_URL>/api/google/oauth/callback` を入れる。
+     - **「テスト」の状態のままにせぬ。** 外部向けで「テスト」の状態の app は、カレンダーのような基本の範囲を超える権限だと、refresh token が 7 日で失効する。そのため日次の同期が止まる（[Google OAuth 2.0](https://developers.google.com/identity/protocols/oauth2)）。
+     - 続けて使うには、公開の状態を「本番（In production）」にする。カレンダーの権限は Google の審査の対象になりうる。
+     - Google Workspace の組織の中だけで使う場合は、組織の管理者が app を信頼済みにする道もある。
    - **Web Push**：VAPID の鍵の組を作って入れる。cron の秘密は、推測できぬ長い値にする。
    - **AI**：既定は OFF じゃ。有効にする時は [地域ニュース](./runbooks/regional-news.md) と [献立の AI 補助](./runbooks/meal-ai.md) を読む。
 

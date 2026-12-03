@@ -53,6 +53,7 @@ English: [README.en.md](./README.en.md)
 
 ```bash
 corepack enable && pnpm install
+mkdir -p supabase/.temp && printf '17.6.1.156\n' > supabase/.temp/postgres-version   # DB の image を CI と同じ版に固定（下の「セットアップ」の注記）
 supabase start                        # Docker が必要。migration が手元の DB に当たる
 supabase status                       # 表示された API URL と anon key を次の .env.local に書く
 cp env.example .env.local             # 必須は NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY / NEXT_PUBLIC_APP_URL
@@ -60,7 +61,7 @@ pnpm dev                              # http://localhost:3000
 ```
 
 - **ログイン**：magic link のメールは、手元の Supabase の Mailpit（`supabase status` に URL が出ます）に届きます。
-- **最初の世帯**：利用者は運用者の承認が要ります（[承認の手順](./docs/runbooks/approvals.md)）。
+- **最初の世帯**：利用者は、運用者の承認が要ります。新しい手元の DB には、承認できる人がまだ一人もいません。最初の利用者は、自分を運用者として登録して承認する SQL を、手元の DB に一度だけ流してください（[承認の手順](./docs/runbooks/approvals.md) の「2.3 運用者の登録」）。
 - **以降の操作**：導入・更新・バックアップ・エクスポート・削除は、[運用の手順](./docs/operations.md) を見てください。
 
 ## 現在地

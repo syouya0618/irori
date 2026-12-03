@@ -22,7 +22,7 @@ This page is for people who run irori for their own family (operators). To just 
    supabase db push                     # applies them and records the history; do not paste SQL into the editor
    ```
 
-3. **Pick the first operator.** New users cannot create a household until an operator approves them. How to register operators and approve users: [docs/runbooks/approvals.md](./runbooks/approvals.md) (in Japanese).
+3. **Pick the first operator.** New users cannot create a household until an operator approves them, and a new instance has no operator yet. After the first user signs in, register and approve them with the SQL in section 2.3 ("運用者の登録") of [docs/runbooks/approvals.md](./runbooks/approvals.md) (in Japanese).
 4. **Deploy Next.js** (for example on Vercel).
    - **Environment variables**: set them with the names in `env.example`.
      - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_APP_URL`.
@@ -30,7 +30,10 @@ This page is for people who run irori for their own family (operators). To just 
    - **Region**: `vercel.json` pins functions to `hnd1` (Tokyo). Change it to match your Supabase region; every request makes a few database round trips.
    - **Cron**: the cron in `vercel.json` runs the Google sync once a day. The notification cron is called from Supabase pg_cron ([docs/runbooks/notify-cron.md](./runbooks/notify-cron.md), in Japanese).
 5. **Optional features**
-   - **Google**: create an OAuth client in Google Cloud with the redirect URI `<NEXT_PUBLIC_APP_URL>/api/google/oauth/callback`. Calendar scopes may require Google's verification. For a single family, keep the app in "testing" and add family members as test users.
+   - **Google**: create an OAuth client in Google Cloud with the redirect URI `<NEXT_PUBLIC_APP_URL>/api/google/oauth/callback`.
+     - **Do not leave the app in "Testing".** For an external app in Testing that asks for more than basic profile scopes (calendar does), refresh tokens expire after 7 days, and the daily sync stops ([Google OAuth 2.0](https://developers.google.com/identity/protocols/oauth2)).
+     - Set the publishing status to "In production". Calendar scopes may then require Google's verification.
+     - Within a Google Workspace organization, an administrator can mark the app as trusted instead.
    - **Web Push**: generate a VAPID key pair. Use long random values for the cron secrets.
    - **AI**: off by default. Read [regional news](./runbooks/regional-news.md) and [meal AI](./runbooks/meal-ai.md) (in Japanese) before turning it on.
 

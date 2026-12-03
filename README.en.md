@@ -72,6 +72,7 @@ A home-management PWA that keeps a couple's baby log, family calendar and chores
 
 ```bash
 corepack enable && pnpm install
+mkdir -p supabase/.temp && printf '17.6.1.156\n' > supabase/.temp/postgres-version   # pin the DB image to the version CI uses
 supabase start                        # needs Docker; applies the migrations to a local database
 supabase status                       # copy the API URL and anon key into .env.local
 cp env.example .env.local             # required: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, NEXT_PUBLIC_APP_URL
@@ -79,7 +80,9 @@ pnpm dev                              # http://localhost:3000
 ```
 
 - **Sign-in**: magic-link e-mails go to the local Mailpit (its URL is printed by `supabase status`).
-- **First household**: a new user must be approved by an operator before creating a household. See [docs/runbooks/approvals.md](./docs/runbooks/approvals.md) (in Japanese).
+- **First household**: a new user must be approved by an operator before creating a household.
+  - A fresh local database has no operator yet.
+  - The first user registers and approves themselves once, with the SQL in section 2.3 ("運用者の登録") of [docs/runbooks/approvals.md](./docs/runbooks/approvals.md) (in Japanese).
 - **Everything after setup**: installing on a host, upgrading, backups, export and deletion are in [docs/operations.en.md](./docs/operations.en.md).
 
 ## Checks (same order as CI)
