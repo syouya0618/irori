@@ -225,12 +225,17 @@ export async function syncManaged(db: Db, target: Target, lease: string, api: Ap
   // Stop retired series only once this calendar's queue is drained, so every
   // occurrence decision the stop depends on has been made in this pass.
   if (!next && state.outstanding===0 && state.received===0 && state.retiring>0 && Date.now()-started <= 15_000) {
+    // Least recently visited first: google_managed_stop_plan stamps each visit,
+    // so more than three retiring series take turns instead of starving.
     const masters = await db.from("google_managed_events").select("remote_id").eq("calendar_id",calendar).eq("retired_master",true)
-      .order("queued_at").order("event_id").limit(3)
+      .order("stop_visited_at",{ascending:true,nullsFirst:true}).order("event_id").limit(3)
     if (masters.error) throw new Error("retiring series unavailable")
+    // Cancellations stop starting after this, inside the 30 s page route (`after()`).
+    const deadline = started + 22_000
     for (const row of masters.data) {
+      if (Date.now() > deadline) break
       await stillMember()
-      await stopRetiredSeries(ctx,row.remote_id)
+      await stopRetiredSeries({...ctx,deadline},row.remote_id)
     }
     state = await counts()
   }

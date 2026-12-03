@@ -8,8 +8,9 @@
 -- write to it can be conditional on its exceptions (docs/runbooks/google-series-stop.md).
 -- After a complete enumeration (src/lib/google/series-stop.ts) it either finishes
 -- with per-occurrence ETag cancellations, or records why the series stays
--- unresolved (for an endless series: `unsafe_to_trim`, the owner sets an end date
--- in Google). These columns and RPCs make that state durable and visible.
+-- unresolved. A series that keeps generating is `rolling`: each pass cancels its
+-- plain occurrences a few weeks past the window through their own ETags, and the
+-- owner may end it in Google. These columns and RPCs make that state durable and visible.
 ALTER TABLE public.google_managed_events
   -- Intent written before any Google write: {etag, lines, cut, allDay, knownCancelled}.
   -- etag is the master version recorded at retirement. lines is always NULL:
@@ -18,7 +19,10 @@ ALTER TABLE public.google_managed_events
   -- Master version after a verified stop. The same version is never re-retired.
   ADD COLUMN stopped_etag text,
   -- Why the stop is withheld, or a warning that outlives the stop: {reason, count, at}.
-  ADD COLUMN stop_note jsonb;
+  ADD COLUMN stop_note jsonb,
+  -- Last time the worker looked at this retiring master; it visits the least
+  -- recent first, so every retiring series gets its turn.
+  ADD COLUMN stop_visited_at timestamptz;
 
 CREATE FUNCTION public.google_managed_stop_plan(p_calendar text,p_lease timestamptz,p_remote text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
@@ -27,6 +31,7 @@ BEGIN
  c:=irori_private.require_google_lease(p_calendar,p_lease);
  SELECT * INTO m FROM public.google_managed_events WHERE calendar_id=p_calendar AND remote_id=p_remote AND is_master FOR UPDATE;
  IF NOT FOUND OR NOT m.retired_master THEN RETURN jsonb_build_object('ready',false,'reason','not_retiring'); END IF;
+ UPDATE public.google_managed_events SET stop_visited_at=clock_timestamp() WHERE calendar_id=p_calendar AND event_id=m.event_id;
  SELECT * INTO s FROM public.google_family_series WHERE root_id=m.event_id AND household_id=c.household_id;
  IF NOT FOUND OR s.doc<>'null' THEN RETURN jsonb_build_object('ready',false,'reason','not_retiring'); END IF;
  -- #278 copies of a series are single events; they have no master to trim.
@@ -65,7 +70,7 @@ BEGIN
    RAISE EXCEPTION 'invalid stop record';
  END IF;
  IF p_payload ? 'reason' AND coalesce(p_payload->>'reason','') NOT IN ('unconfirmed_exception','unsettled_occurrence','listing_incomplete',
-   'listing_unverified','master_changed','changed_during_check','unsupported_rule','unsafe_to_trim') THEN
+   'listing_unverified','master_changed','changed_during_check','unsupported_rule','rolling') THEN
    RAISE EXCEPTION 'invalid stop reason';
  END IF;
  IF p_payload ? 'enqueue' AND (jsonb_typeof(p_payload->'enqueue') IS DISTINCT FROM 'array' OR jsonb_array_length(p_payload->'enqueue')>250) THEN

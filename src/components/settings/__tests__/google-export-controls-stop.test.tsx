@@ -23,9 +23,14 @@ describe("deletion of a recurring series", () => {
     // The generic message is replaced, not repeated.
     expect(screen.queryByText(/繰り返しの個別回を確認中です/)).toBeNull()
   })
-  it("leaves an endless series unresolved and tells the owner how to end it in Google", async () => {
-    await open({ ...base, retiring: true, pending: true, stops: [{ title: "習い事", retiring: true, reason: "unsafe_to_trim", count: 0 }], retiringElsewhere: true })
-    expect(await screen.findByText(/「習い事」: Google 側では、このシリーズが今後も新しい回を作ります。.*未解決のままにしています。.*Google カレンダーでシリーズに今日から 1 年以内の終了日を設定し/)).toBeInTheDocument()
+  it("says an endless series is only cancelled ahead, that later occurrences remain, and how to end it in Google", async () => {
+    await open({ ...base, retiring: true, pending: true, stops: [{ title: "習い事", retiring: true, reason: "rolling", count: 0 }], retiringElsewhere: true })
+    const text = await screen.findByText(/「習い事」: Google 側では、このシリーズに終了日が無く/)
+    expect(text.textContent).toMatch(/家族が変えていない回だけを、約 2 か月先まで一つずつ取り消し続けています/)
+    expect(text.textContent).toMatch(/それより先の回は Google に残っています。/)
+    expect(text.textContent).toMatch(/Google カレンダーでシリーズに今日から 1 年以内の終了日を設定し/)
+    // Never reads as finished.
+    expect(text.textContent).not.toMatch(/止めました|停止しました/)
     expect(screen.getByText(/以前に接続していた Google アカウントの専用カレンダー/)).toBeInTheDocument()
   })
   it("shows nothing for a stopped series, and the generic text while no reason is known", async () => {

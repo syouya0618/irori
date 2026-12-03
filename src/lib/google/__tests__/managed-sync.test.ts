@@ -115,6 +115,35 @@ describe("retired series in the worker",()=>{
     await syncManaged(active.db,target,"lease",active.api,async()=>{}).catch(()=>undefined)
     expect(exchanges(active.rpc).map(call=>call[1].p_remote)).toContain(child.id)
   })
+  it("sends a never-observed live occurrence of a retired series to the exchange (where it becomes an owner decision)",async()=>{
+    // The premise of cancelling ahead of the window: the same occurrence left live
+    // reaches the exchange, while the cancelled one above is dropped before it.
+    const live={id:"gmaster_20280103T010000Z",etag:"c2",status:"confirmed",summary:"習い事",recurringEventId:"gmaster",
+      originalStartTime:{dateTime:"2028-01-03T01:00:00.000Z"},start:{dateTime:"2028-01-03T01:00:00.000Z"},end:{dateTime:"2028-01-03T02:00:00.000Z"}}
+    const f=fixture([{remote_id:live.id,cancelled:false,queued_at:"q"}],id=>id==="gmaster" ? {kind:"master",series:"s",retired:true,active:false,stoppedEtag:"v9"} : {})
+    f.rpc.mockResolvedValue({data:{action:"conflict"},error:null})
+    f.api.mockResolvedValueOnce(Response.json({items:[],nextSyncToken:"s2"})).mockResolvedValueOnce(Response.json(live)).mockResolvedValueOnce(Response.json(master))
+    await syncManaged(f.db,target,"lease",f.api,async()=>{}).catch(()=>undefined)
+    expect(exchanges(f.rpc).map(call=>[call[1].p_remote,call[1].p_state])).toEqual([[live.id,"present"]])
+  })
+  it("visits retiring series least recently visited first, so a fourth series is not starved",async()=>{
+    const orders:unknown[][]=[]
+    const rpc=vi.fn().mockResolvedValue({data:{ready:false,reason:"children_unsettled"},error:null})
+    const from=(table:string)=>{
+      const eqs:Record<string,unknown>={}
+      let head=false
+      const result=()=>head ? {data:null,error:null,count:table==="google_managed_events" && eqs.retired_master ? 4 : 0}
+        : {data:table==="google_managed_events" && eqs.retired_master ? [{remote_id:"a"},{remote_id:"b"},{remote_id:"c"}] : [],error:null,count:null}
+      const chain={eq:(k:string,v:unknown)=>{eqs[k]=v;return chain},order:(...args:unknown[])=>{if (eqs.retired_master) orders.push(args);return chain},limit:()=>result(),
+        then:(resolve:(value:unknown)=>unknown)=>resolve(result())}
+      return {select:(_:string,opts?:{head?:boolean})=>{head=Boolean(opts?.head);return chain}}
+    }
+    const api=vi.fn().mockResolvedValueOnce(Response.json({id:"dedicated",description:exportDescription("owner")}))
+      .mockResolvedValueOnce(Response.json({items:[],nextSyncToken:"s2"}))
+    await syncManaged({rpc,from} as unknown as SupabaseClient<Database>,target,"lease",api,async()=>{})
+    expect(orders[0]).toEqual(["stop_visited_at",{ascending:true,nullsFirst:true}])
+    expect(rpc.mock.calls.filter(call=>call[0]==="google_managed_stop_plan").map(call=>call[1].p_remote)).toEqual(["a","b","c"])
+  })
   it("starts the stop only after the queue drained",async()=>{
     const runWith=async(outstanding: number)=>{
       const rpc=vi.fn().mockResolvedValue({data:{ready:false,reason:"children_unsettled"},error:null})

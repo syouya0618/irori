@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database } from "@/lib/types/database"
 import { shiftYmd } from "@/lib/utils/date-jst"
-import { stopRetiredSeries, type StopIo } from "../series-stop"
+import { MAX_CANCEL_PER_PASS, ROLL_DAYS, stopRetiredSeries, type StopIo } from "../series-stop"
 import { FakeGoogle } from "./fake-google"
 
 const TODAY = "2026-12-02"
@@ -16,7 +16,8 @@ type Payload = Record<string, unknown> & { enqueue?: string[] }
 /** In-memory mirror of google_managed_stop_plan / _stop_record (the SQL itself is checked by pgTAP). */
 function stopDb(fake: FakeGoogle, init: { etag: string; children: Child[]; ready?: string; windowEnd?: string }) {
   const state = { etag: init.etag, plan: null as Payload | null, note: null as Payload | null, retired: true,
-    stopped: null as Payload | null, inbox: [] as string[], log: [] as string[], fail: null as string | null, writesAtPlan: -1 }
+    stopped: null as Payload | null, inbox: [] as string[], log: [] as string[], fail: null as string | null, writesAtPlan: -1,
+    windowEnd: init.windowEnd ?? WINDOW.end }
   const db = {
     rpc: async (name: string, args: { p_step?: string; p_payload?: Payload }) => {
       if (state.fail === (args.p_step ?? name)) return { data: null, error: { message: "lease lost" } }
@@ -24,7 +25,7 @@ function stopDb(fake: FakeGoogle, init: { etag: string; children: Child[]; ready
         state.log.push("read")
         if (!state.retired) return { data: { ready: false, reason: "not_retiring" }, error: null }
         if (init.ready) return { data: { ready: false, reason: init.ready }, error: null }
-        return { data: { ready: true, etag: state.etag, plan: state.plan, windowStart: WINDOW.start, windowEnd: init.windowEnd ?? WINDOW.end, children: init.children }, error: null }
+        return { data: { ready: true, etag: state.etag, plan: state.plan, windowStart: WINDOW.start, windowEnd: state.windowEnd, children: init.children }, error: null }
       }
       if (name !== "google_managed_stop_record") throw new Error("unexpected rpc " + name)
       const payload = args.p_payload!
@@ -57,7 +58,7 @@ function stopDb(fake: FakeGoogle, init: { etag: string; children: Child[]; ready
 const iso = (point: string | number) => typeof point === "string" ? point : new Date(point).toISOString()
 
 /** A retired series after phase A: irori cancelled every occurrence of its window through that occurrence's ETag. */
-function retiredSeries(input: { allDay?: boolean; recurrence?: string[]; start?: string | number; windowEnd?: string; skip?: number } = {}) {
+function retiredSeries(input: { allDay?: boolean; recurrence?: string[]; start?: string | number; windowEnd?: string; skip?: number; deadline?: number } = {}) {
   const fake = new FakeGoogle("dedicated")
   const allDay = input.allDay === true
   const start = input.start ?? (allDay ? "2026-11-02" : Date.parse("2026-11-02T01:00:00Z"))
@@ -70,24 +71,56 @@ function retiredSeries(input: { allDay?: boolean; recurrence?: string[]; start?:
     return { remote: cancelled.id, bound: true, anchor: iso(point), cancelled: true, kept: false, etag: cancelled.etag }
   })
   const { db, state } = stopDb(fake, { etag: master.etag, children, windowEnd })
-  const io: StopIo = { calendar: "dedicated", lease: "lease", marker: "owner", api: fake.api, db, now: () => NOW }
+  const io: StopIo = { calendar: "dedicated", lease: "lease", marker: "owner", api: fake.api, db, now: () => NOW, deadline: input.deadline }
   return { fake, master, children, state, io, retiredEtag: master.etag }
 }
 const live = (fake: FakeGoogle, until: string | number) => fake.instances("gmaster", until).filter(event => event.status !== "cancelled")
 const FAR = Date.parse("2030-01-01T00:00:00Z")
 const masterWrites = (fake: FakeGoogle) => fake.writes().filter(w => w.path.endsWith("/gmaster"))
+const reachYmd = (windowEnd: string) => shiftYmd(windowEnd, ROLL_DAYS)
+const REACH_AT = Date.parse(reachYmd(WINDOW.end) + "T00:00:00+09:00")
+const deletedIds = (fake: FakeGoogle) => fake.writes().filter(w => w.method === "DELETE").map(w => decodeURIComponent(w.path.split("/").pop()!))
+/** Every DELETE carried exactly the ETag the occurrence had when it was generated (never a blind write). */
+const allConditional = (fake: FakeGoogle, etag: string) =>
+  fake.writes().filter(w => w.method === "DELETE").every(w => w.ifMatch === `"g-${etag}-${w.path.split("gmaster_").pop()}"`)
 
 describe("stopRetiredSeries", () => {
-  it("never writes the master of an endless series and leaves it unresolved", async () => {
+  it("keeps an endless series cancelled ahead of the window without ever writing the master", async () => {
     const s = retiredSeries()
     const before = JSON.stringify(s.fake.events.get("gmaster"))
-    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "unsafe_to_trim" })
-    expect(s.fake.writes()).toEqual([])
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
     expect(JSON.stringify(s.fake.events.get("gmaster"))).toBe(before)
-    expect(s.state.note).toEqual({ reason: "unsafe_to_trim", count: 0 })
+    expect(masterWrites(s.fake)).toEqual([])
+    // Exactly the plain occurrences from the window end up to the reach, each through its own ETag.
+    const ahead = s.fake.anchors(s.master, REACH_AT - 1).filter(point => (point as number) >= CUT_AT)
+    expect(ahead.length).toBe(8)
+    expect(deletedIds(s.fake)).toEqual(ahead.map(point => s.fake.instanceId("gmaster", point)))
+    expect(allConditional(s.fake, s.retiredEtag)).toBe(true)
+    expect(s.state.note).toEqual({ reason: "rolling", count: 0 })
     expect(s.state.retired).toBe(true)
-    // Unresolved is visible, not hidden: the series still generates in Google.
-    expect(live(s.fake, FAR).some(event => Date.parse(event.start!.dateTime!) >= CUT_AT)).toBe(true)
+    // Not finished, and not hidden: the series still generates in Google past the reach.
+    expect(live(s.fake, FAR).map(event => Date.parse(event.start!.dateTime!)).every(at => at >= REACH_AT)).toBe(true)
+    expect(live(s.fake, FAR).length).toBeGreaterThan(0)
+
+    // A second pass at the same window has nothing left to cancel.
+    s.fake.requests.length = 0
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+    expect(s.fake.writes()).toEqual([])
+  })
+
+  it("moves with the window: a week later it cancels only the week that entered the reach", async () => {
+    const s = retiredSeries({ recurrence: ["RRULE:FREQ=DAILY"] })
+    await stopRetiredSeries(s.io, "gmaster")
+    const first = deletedIds(s.fake)
+    expect(first.length).toBe(ROLL_DAYS)
+    s.fake.requests.length = 0
+    s.state.windowEnd = shiftYmd(WINDOW.end, 7)
+    // The occurrences that entered the window are the ones cancelled last week; nothing there is unsettled.
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+    const second = deletedIds(s.fake)
+    expect(second.length).toBe(7)
+    expect(second.some(id => first.includes(id))).toBe(false)
+    expect(masterWrites(s.fake)).toEqual([])
   })
 
   it("cannot lose a spouse's edit made at any moment during the stop, because the master is not written", async () => {
@@ -97,9 +130,41 @@ describe("stopRetiredSeries", () => {
     s.fake.hooks.before = request => {
       if (request.path.endsWith("/instances") && request.query.get("maxResults") === "50") s.fake.editOccurrence("gmaster", far, { summary: "直前の編集" })
     }
-    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "unsafe_to_trim" })
-    expect(masterWrites(s.fake)).toEqual([])
+    // The re-read since the enumeration notices the edit before any cancellation.
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "changed_during_check" })
+    expect(s.fake.writes()).toEqual([])
     expect(s.fake.events.get(s.fake.instanceId("gmaster", far))).toMatchObject({ status: "confirmed", summary: "直前の編集" })
+    expect(s.state.inbox).toContain(s.fake.instanceId("gmaster", far))
+    // The next pass sees the edit and hands it to the owner instead of cancelling anything.
+    s.fake.requests.length = 0
+    s.fake.hooks.before = undefined
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "unconfirmed_exception" })
+    expect(s.state.inbox).toContain(s.fake.instanceId("gmaster", far))
+    expect(s.fake.writes()).toEqual([])
+  })
+
+  it("does not mistake a quiet edit made between the enumeration and the range listing for a plain occurrence", async () => {
+    // Only the ETag changes (as with an edit to the description): title, time and length still match the series.
+    const s = retiredSeries()
+    const target = s.fake.anchors(s.master, REACH_AT - 1).filter(point => (point as number) >= CUT_AT)[1] as number
+    let edited: { etag: string } | null = null
+    s.fake.hooks.before = request => {
+      if (request.path.endsWith("/instances") && request.query.has("timeMax") && !edited) edited = s.fake.editOccurrence("gmaster", target, {})
+    }
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "changed_during_check" })
+    expect(s.fake.writes()).toEqual([])
+    expect(s.fake.events.get(s.fake.instanceId("gmaster", target))).toMatchObject({ status: "confirmed", etag: edited!.etag })
+    expect(s.state.inbox).toEqual([s.fake.instanceId("gmaster", target)])
+  })
+
+  it("keeps an occurrence moved by the spouse even when it was moved into the range being cancelled", async () => {
+    const s = retiredSeries()
+    const target = s.fake.anchors(s.master, REACH_AT - 1).filter(point => (point as number) >= CUT_AT)[2] as number
+    const moved = target + 2 * 3_600_000
+    s.fake.editOccurrence("gmaster", target, { start: { dateTime: new Date(moved).toISOString() }, end: { dateTime: new Date(moved + 3_600_000).toISOString() } })
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "unconfirmed_exception" })
+    expect(s.fake.writes()).toEqual([])
+    expect(s.fake.events.get(s.fake.instanceId("gmaster", target))).toMatchObject({ status: "confirmed", start: { dateTime: new Date(moved).toISOString() } })
   })
 
   it("finishes without touching the master once the owner ended the series in Google", async () => {
@@ -176,7 +241,8 @@ describe("stopRetiredSeries", () => {
     const past = Date.parse("2026-03-09T01:00:00Z")
     const history = retiredSeries({ start: Date.parse("2026-03-02T01:00:00Z") })
     history.fake.editOccurrence("gmaster", past, { summary: "半年前に変えた回" })
-    expect(await stopRetiredSeries(history.io, "gmaster")).toEqual({ state: "withheld", reason: "unsafe_to_trim" })
+    expect(await stopRetiredSeries(history.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+    expect(history.fake.events.get(history.fake.instanceId("gmaster", past))).toMatchObject({ status: "confirmed", summary: "半年前に変えた回" })
 
     const moved = retiredSeries({ start: Date.parse("2026-03-02T01:00:00Z") })
     const into = Date.parse("2026-12-10T01:00:00Z")
@@ -231,10 +297,88 @@ describe("stopRetiredSeries", () => {
     expect(past.fake.writes()).toEqual([])
   })
 
-  it("leaves a finite series with dates past the window unresolved rather than rewriting its dates", async () => {
+  it("cancels explicit dates only within the reach and never rewrites them", async () => {
+    // 20280110 lies between the window end (2027-12-03) and the reach (2028-01-28); 20290115 lies beyond.
     const s = retiredSeries({ allDay: true, start: "2026-11-10", recurrence: ["RDATE;VALUE=DATE:20261117,20270105,20280110,20290115"] })
-    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "unsafe_to_trim" })
-    expect(s.fake.writes()).toEqual([])
+    expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+    expect(deletedIds(s.fake)).toEqual(["gmaster_20280110"])
+    expect(masterWrites(s.fake)).toEqual([])
     expect(s.fake.events.get("gmaster")!.recurrence).toEqual(["RDATE;VALUE=DATE:20261117,20270105,20280110,20290115"])
+    expect(live(s.fake, "2030-01-01").map(event => event.id)).toEqual(["gmaster_20290115"])
+  })
+
+  describe("the end of the series against the reach", () => {
+    it("stops once the remaining occurrences end inside the reach", async () => {
+      const until = shiftYmd(WINDOW.end, 30).replace(/-/g, "") + "T000000Z"
+      const s = retiredSeries({ recurrence: [`RRULE:FREQ=WEEKLY;UNTIL=${until}`] })
+      expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "stopped" })
+      expect(deletedIds(s.fake).length).toBe(4)
+      expect(allConditional(s.fake, s.retiredEtag)).toBe(true)
+      expect(live(s.fake, FAR)).toEqual([])
+      expect(masterWrites(s.fake)).toEqual([])
+      expect(s.state.stopped).toMatchObject({ etag: s.retiredEtag })
+    })
+
+    it("keeps rolling when the series ends beyond the reach", async () => {
+      const until = shiftYmd(WINDOW.end, ROLL_DAYS + 30).replace(/-/g, "") + "T000000Z"
+      const s = retiredSeries({ recurrence: [`RRULE:FREQ=WEEKLY;UNTIL=${until}`] })
+      expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+      expect(s.state.retired).toBe(true)
+      expect(live(s.fake, FAR).length).toBeGreaterThan(0)
+    })
+
+    it("treats an occurrence starting exactly at the window end as outside the window, and one exactly at the reach as beyond it", async () => {
+      // Daily at 00:00 JST: one occurrence starts exactly on each boundary.
+      const s = retiredSeries({ recurrence: ["RRULE:FREQ=DAILY"], start: Date.parse("2026-11-02T00:00:00+09:00") })
+      expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+      const deleted = deletedIds(s.fake)
+      expect(deleted[0]).toBe(s.fake.instanceId("gmaster", CUT_AT))
+      expect(deleted).not.toContain(s.fake.instanceId("gmaster", REACH_AT))
+      expect(deleted.length).toBe(ROLL_DAYS)
+      expect(s.fake.events.get(s.fake.instanceId("gmaster", REACH_AT))).toBeUndefined()
+    })
+
+    it("compares all-day series by JST date", async () => {
+      const s = retiredSeries({ allDay: true, start: "2026-11-02", recurrence: ["RRULE:FREQ=WEEKLY"] })
+      expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+      const deleted = deletedIds(s.fake).map(id => id.split("_").pop()!)
+      const reach = reachYmd(WINDOW.end).replace(/-/g, "")
+      const end = WINDOW.end.replace(/-/g, "")
+      expect(deleted.length).toBe(8)
+      expect(deleted.every(day => day >= end && day < reach)).toBe(true)
+    })
+  })
+
+  describe("bounded passes", () => {
+    it("cancels at most one occurrence per pass past the deadline, continues next pass, and only then stops", async () => {
+      const until = shiftYmd(WINDOW.end, 30).replace(/-/g, "") + "T000000Z"
+      const s = retiredSeries({ recurrence: [`RRULE:FREQ=WEEKLY;UNTIL=${until}`], deadline: 0 })
+      const outcomes = []
+      for (let pass = 0; pass < 6 && s.state.retired; pass++) outcomes.push(await stopRetiredSeries(s.io, "gmaster"))
+      expect(outcomes).toEqual([
+        { state: "withheld", reason: "rolling" }, { state: "withheld", reason: "rolling" }, { state: "withheld", reason: "rolling" },
+        { state: "stopped" },
+      ])
+      const deleted = deletedIds(s.fake)
+      expect(deleted.length).toBe(4)
+      expect(new Set(deleted).size).toBe(4)
+      // Nearest first: a pass cut short leaves the gap at the far end.
+      expect([...deleted].sort()).toEqual(deleted)
+    })
+
+    it("cancels no more than the per-pass limit even with time to spare", async () => {
+      // A kept occurrence far out moves the cut past the reach, so more plain occurrences lie before it than one pass may cancel.
+      const s = retiredSeries({ recurrence: ["RRULE:FREQ=DAILY;COUNT=600"] })
+      const last = s.fake.anchors(s.master).at(-1) as number
+      const kept = s.fake.editOccurrence("gmaster", last, { summary: "残す回" })
+      s.children.push({ remote: kept.id, bound: true, anchor: iso(last), cancelled: false, kept: true, etag: kept.etag })
+      expect(await stopRetiredSeries(s.io, "gmaster")).toEqual({ state: "withheld", reason: "rolling" })
+      expect(deletedIds(s.fake).length).toBe(MAX_CANCEL_PER_PASS)
+      let passes = 1
+      while (s.state.retired && passes < 10) { await stopRetiredSeries(s.io, "gmaster"); passes++ }
+      expect(s.state.stopped).toMatchObject({ etag: s.retiredEtag })
+      expect(live(s.fake, FAR).map(event => event.id)).toEqual([kept.id])
+      expect(new Set(deletedIds(s.fake)).size).toBe(deletedIds(s.fake).length)
+    })
   })
 })
