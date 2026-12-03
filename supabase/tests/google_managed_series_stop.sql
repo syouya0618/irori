@@ -59,8 +59,11 @@ SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-stop-1','canc
 SELECT is((pg_temp.plan())->>'ready','true','settled children make the stop ready');
 SELECT is((pg_temp.plan())->>'etag','g1','the plan carries the master version recorded at retirement');
 SELECT is((pg_temp.plan())->'children',('[{"remote":"g-stop-1","bound":true,"anchor":"'||(current_date+1)||'","cancelled":true,"kept":false,"etag":"i2"}]')::jsonb,'the cancelled occurrence is listed for the positive control');
+-- Separate statements: a subquery in the same statement as the RPC reads the
+-- snapshot taken before the RPC wrote, so it would never see the new stamp.
 CREATE TEMP TABLE visit AS SELECT stop_visited_at AS at FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-master';
-SELECT ok((SELECT at FROM visit) IS NOT NULL AND (pg_temp.plan())->>'ready'='true'
+CREATE TEMP TABLE revisit AS SELECT pg_temp.plan() AS p;
+SELECT ok((SELECT at FROM visit) IS NOT NULL AND (SELECT p->>'ready' FROM revisit)='true'
   AND (SELECT stop_visited_at FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-master')>(SELECT at FROM visit),
   'every visit moves the retiring master to the back of the worker''s turn');
 
@@ -77,7 +80,8 @@ SELECT ok(pg_temp.record('withhold','{"reason":"unconfirmed_exception","count":1
 SELECT ok(EXISTS(SELECT 1 FROM google_managed_inbox WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-far'),'an unconfirmed occurrence goes back to the queue');
 SELECT is((SELECT s->>'reason' FROM jsonb_array_elements(google_managed_status('21000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001')->'stops') s),
  'unconfirmed_exception','the owner sees why the stop is withheld');
-SELECT ok(pg_temp.record('withhold','{"reason":"rolling"}') AND (SELECT stop_note->>'reason' FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-master')='rolling',
+CREATE TEMP TABLE rolled AS SELECT pg_temp.record('withhold','{"reason":"rolling"}') AS done;
+SELECT ok((SELECT done FROM rolled) AND (SELECT stop_note->>'reason' FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-stop-master')='rolling',
  'a series cancelled ahead of the window stays retiring as rolling');
 SELECT throws_ok($$SELECT pg_temp.record('withhold','{"reason":"anything"}')$$,'P0001','invalid stop reason','reasons are an allowlist');
 SELECT throws_ok($$SELECT pg_temp.record('withhold',jsonb_build_object('reason','listing_incomplete','enqueue',(SELECT jsonb_agg(n::text) FROM generate_series(1,251) n)))$$,
