@@ -68,7 +68,7 @@ English: [README.en.md](./README.en.md)
 |---|---|---|
 | デモ（DB もログインも不要） | Node.js と pnpm だけ | 上の「デモ」。架空のデータだけで、外の server と通信しません |
 | セルフホスト（自分の家族で使う） | Supabase。手元では Docker と Supabase CLI | 下の「手元での最短手順」と、[運用の手順](./docs/operations.md) |
-| Google カレンダー連携（任意） | セルフホストに加えて、自分の Google Cloud の OAuth client | `env.example` の Google の欄と、[運用の手順](./docs/operations.md)。無くても予定は irori の中だけで動きます |
+| Google カレンダー連携（任意） | セルフホストに加えて、自分の Google Cloud の OAuth client | `env.example` の Google の欄と、[運用の手順](./docs/operations.md)。無くても予定は irori の中だけで動きます。手元（`http://127.0.0.1:3000`）の戻り先を Google が受け付けるかは未検証です（この手順では OAuth を行っていません） |
 
 ### 手元での最短手順（セルフホスト）
 
@@ -202,7 +202,7 @@ pnpm e2e:env && pnpm e2e:build && pnpm e2e
 - 同梱フォント Noto Sans JP（`fonts/`。小児科用の PDF に埋め込みます）は [SIL Open Font License 1.1](./fonts/OFL.txt) の下で配布されています。
 - 画面の文字の Geist と Geist Mono は、build の時に `next/font/google` が Google Fonts から取り込み、アプリの origin から配ります（SIL Open Font License 1.1。repository には同梱していません）。
 - 第三者のデータ（成長の基準値・公的な資料に基づく案内・自治体の RSS）とその使い方は、[THIRD_PARTY_DATA.md](./THIRD_PARTY_DATA.md) を見てください。
-- 操作できるデモ（`demo/`）は、フォントも画像も配りません。
+- 操作できるデモ（`demo/`）は、フォントも画像も配りません。デモが束ねる第三者のソフトウェアの著作権表示と license の全文は、デモの中の「使っているソフトウェアのライセンス」に載せます（build の時に、実際に束ねた package を数えて作ります。`scripts/demo/write-licenses.mjs`）。
 
 ## 関連ドキュメント
 

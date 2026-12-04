@@ -84,7 +84,7 @@ You can run an **interactive demo** locally. Public hosting on GitHub Pages is b
 |---|---|---|
 | Demo (no database, no sign-in) | Node.js and pnpm only | "Demo" above. Fictional data only; it talks to no outside server |
 | Self-hosting (for your own family) | Supabase; locally, Docker and the Supabase CLI | "Quick start (local)" below and [docs/operations.en.md](./docs/operations.en.md) |
-| Google Calendar integration (optional) | Self-hosting plus your own Google Cloud OAuth client | the Google section of `env.example` and [docs/operations.en.md](./docs/operations.en.md). Without it, events live in irori only |
+| Google Calendar integration (optional) | Self-hosting plus your own Google Cloud OAuth client | the Google section of `env.example` and [docs/operations.en.md](./docs/operations.en.md). Without it, events live in irori only. Whether Google accepts the local redirect (`http://127.0.0.1:3000`) is unverified; this guide performs no OAuth |
 
 ## Quick start (local)
 
@@ -148,7 +148,7 @@ All tests use synthetic data only.
 - Licensed under the [MIT License](./LICENSE).
 - The bundled Noto Sans JP font (`fonts/`, embedded in the pediatrician PDF) is under the [SIL Open Font License 1.1](./fonts/OFL.txt).
 - The UI fonts Geist and Geist Mono are fetched from Google Fonts by `next/font/google` at build time and served from the app's own origin (SIL Open Font License 1.1; not bundled in the repository).
-- The interactive demo (`demo/`) serves no fonts and no images.
+- The interactive demo (`demo/`) serves no fonts and no images. The copyright notices and full license texts of the third-party software it bundles are on its "使っているソフトウェアのライセンス" (licenses) page, generated at build time from the packages actually bundled (`scripts/demo/write-licenses.mjs`).
 - Third-party data and how it is used: [THIRD_PARTY_DATA.md](./THIRD_PARTY_DATA.md).
   - Japanese growth reference statistics.
   - Allergen and child-serving notes based on public guidance.

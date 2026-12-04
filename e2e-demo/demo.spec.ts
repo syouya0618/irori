@@ -101,6 +101,17 @@ test("リセット: 記録と走っておるタイマーを消し、最初の合
   expect(store.tables.cleaning_logs.filter((row) => row.done_on === "2026-12-04")).toHaveLength(0)
 })
 
+test("使っているソフトウェアのライセンスを、デモの中から開ける", async ({ guarded: page }) => {
+  await page.goto("./")
+  await page.getByRole("link", { name: "使っているソフトウェアのライセンス" }).click()
+  await expect(page).toHaveURL("third-party-licenses/")
+  const text = await page.locator("body").innerText()
+  expect(text).toContain("irori — MIT")
+  // next が抱えて配る React も、自分の著作権表示と全文で載る
+  expect(text).toMatch(/react-dom-builtin .* — MIT/)
+  expect(text).toContain("Permission is hereby granted, free of charge")
+})
+
 // 404 の文書は browser が console に「Failed to load resource」を出すゆえ、この 1 本だけ守りの外で見る
 test("デモに無い画面は、デモの入口へ案内する", async ({ page, baseURL }) => {
   const outside: string[] = []

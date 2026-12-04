@@ -35,7 +35,8 @@
 | static export | 差し替え忘れの Server Action（build を拒む） | `pnpm demo:build` |
 | `scripts/demo/check-export.mjs` | 次の三つ。<br>・Supabase の client・接続先・Server Action の参照の混入<br>・HTML の参照が外の site を指すこと<br>・前置き（`DEMO_BASE_PATH`）の外を指すこと | `pnpm demo:build` |
 | `demo/__tests__/fake-contract.test.ts` | 差し替える本物の module の実在、偽物の export の欠け、`src/` から `demo/` への import | `pnpm test:run` |
-| `demo/__tests__/check-export.test.ts` | 上の点検そのものが、前置きの外・外の site を指す参照で落ちること（陽性・陰性の対） | `pnpm test:run` |
+| `demo/__tests__/check-export.test.ts` | 上の点検そのものが、前置きの外・外の site を指す参照、告知の欠け、source map、画像・フォントで落ちること（陽性・陰性の対） | `pnpm test:run` |
+| `scripts/demo/write-licenses.mjs` | 次の三つ。<br>・build の時の source map から、実際に JS へ束ねた第三者の package を数え、著作権表示と license の全文を `third-party-licenses/`（デモの帯の下のリンク）と `.txt` に書く<br>・許しておらぬ license（`licenses-lib.mjs` の ALLOWED_LICENSES の外）か、全文の無い package があれば build を落とす<br>・map は配らぬ（数えた後に消す） | `pnpm demo:build`（部品は `demo/__tests__/licenses.test.ts`） |
 | `e2e-demo/` | 次の二つ。<br>・外への request・前置きの外への request・`/api/` への request・console の error<br>・4 つの操作の結果 | `pnpm demo:e2e`（CI の `demo` job は `/irori` の下で流す） |
 
 検知力の確かめ（2026-12-04）: browser client の差し替えを外して build すると check-export が 3 件で落ち、偽の client の「扱わぬ表」の守りを外すと単体の試験が落ちた。どちらも戻した。

@@ -38,6 +38,13 @@ function DemoBanner() {
         </p>
         <DemoResetButton compact />
       </div>
+      {/* 束ねた第三者のソフトウェアの著作権表示と license の全文（scripts/demo/write-licenses.mjs が build の時に作る） */}
+      <a
+        href={`${BASE_PATH}/third-party-licenses/`}
+        className="inline-flex min-h-11 items-center px-1 text-xs text-muted-foreground underline underline-offset-4 transition-colors duration-200 hover:text-foreground"
+      >
+        使っているソフトウェアのライセンス
+      </a>
     </div>
   )
 }

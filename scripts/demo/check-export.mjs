@@ -42,6 +42,9 @@ const REQUIRED_PAGES = [
   "chores/cleaning/index.html",
   "chores/cleaning/status/index.html",
   "settings/index.html",
+  // 束ねた第三者のソフトウェアの告知（scripts/demo/write-licenses.mjs）。デモの中からは HTML を開く
+  "third-party-licenses.txt",
+  "third-party-licenses/index.html",
 ]
 
 const FORBIDDEN = [
@@ -64,7 +67,19 @@ function files(dir) {
   return out
 }
 
+/** 配らぬもの：source map と、画像・フォント・動画（デモは架空のデータの画面だけを配る）。 */
+function forbiddenFiles(dir) {
+  const out = []
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name)
+    if (statSync(full).isDirectory()) out.push(...forbiddenFiles(full))
+    else if (/\.(map|png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|heic|woff2?|ttf|otf|mp4|webm|mov|pdf)$/i.test(name)) out.push(full)
+  }
+  return out
+}
+
 const failures = []
+for (const file of forbiddenFiles(root)) failures.push(`配らぬ種類の file: ${path.relative(root, file)}`)
 for (const page of REQUIRED_PAGES) {
   try {
     statSync(path.join(root, page))
@@ -81,6 +96,7 @@ for (const file of files(root)) {
     if (pattern.test(text)) failures.push(`${name}: ${path.relative(root, file)}`)
   }
   if (file.endsWith(".html")) failures.push(...referenceProblems(text, path.relative(root, file)))
+  if (/\.(js|css)$/.test(file) && /sourceMappingURL=/.test(text)) failures.push(`source map を指す注記: ${path.relative(root, file)}`)
 }
 
 if (scanned === 0) failures.push(`走査する file が無い: ${root}`)

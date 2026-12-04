@@ -16,13 +16,20 @@ const PAGES = [
 ]
 const made: string[] = []
 
-function exportWith(html: string): string {
+function exportWith(html: string, extra: Record<string, string> = {}): string {
   const dir = mkdtempSync(path.join(tmpdir(), "demo-export-"))
   made.push(dir)
   for (const page of PAGES) {
     const file = path.join(dir, page)
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, html)
+  }
+  writeFileSync(path.join(dir, "third-party-licenses.txt"), "irori — MIT\n")
+  mkdirSync(path.join(dir, "third-party-licenses"), { recursive: true })
+  writeFileSync(path.join(dir, "third-party-licenses", "index.html"), "<pre>irori — MIT</pre>\n")
+  for (const [name, text] of Object.entries(extra)) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    writeFileSync(path.join(dir, name), text)
   }
   return dir
 }
@@ -57,5 +64,29 @@ describe("check-export: 前置きと外の site", () => {
 
   it("前置きが無い build では、/ の下を指す参照を許す", () => {
     expect(check(exportWith('<script src="/_next/b.js"></script>'), "").status).toBe(0)
+  })
+})
+
+describe("check-export: 配らぬもの（告知・map・画像）", () => {
+  it("第三者の告知が無い export は落ちる", () => {
+    const dir = exportWith("<p>ok</p>")
+    rmSync(path.join(dir, "third-party-licenses.txt"))
+    const run = check(dir, "")
+    expect(run.status).toBe(1)
+    expect(run.stderr).toContain("頁が無い: third-party-licenses.txt")
+  })
+
+  it("source map か、map を指す注記が残れば落ちる", () => {
+    const run = check(exportWith("<p>ok</p>", { "_next/a.js.map": "{}", "_next/b.js": "x()\n//# sourceMappingURL=b.js.map" }), "")
+    expect(run.status).toBe(1)
+    expect(run.stderr).toContain("配らぬ種類の file: _next/a.js.map")
+    expect(run.stderr).toContain("source map を指す注記: _next/b.js")
+  })
+
+  it("画像やフォントの file が混ざれば落ちる（デモは架空のデータの画面だけを配る）", () => {
+    const run = check(exportWith("<p>ok</p>", { "meals/dish.webp": "x", "fonts/a.woff2": "x" }), "")
+    expect(run.status).toBe(1)
+    expect(run.stderr).toContain("配らぬ種類の file: meals/dish.webp")
+    expect(run.stderr).toContain("配らぬ種類の file: fonts/a.woff2")
   })
 })

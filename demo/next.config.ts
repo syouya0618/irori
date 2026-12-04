@@ -42,6 +42,8 @@ const nextConfig: NextConfig = {
   basePath,
   reactCompiler: true,
   images: { unoptimized: true },
+  // 束ねた依存を正確に数えるため（scripts/demo/write-licenses.mjs）。map は告知を作った後に消し、配らぬ
+  productionBrowserSourceMaps: true,
   env: {
     IRORI_BUILD_SHA: "demo",
     IRORI_DEMO_BASE_PATH: basePath,
