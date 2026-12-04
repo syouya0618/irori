@@ -1,4 +1,4 @@
-import { expect, readStore, test } from "./fixtures"
+import { expect, persistedStore, readStore, test } from "./fixtures"
 
 /**
  * 操作できるデモの代表の流れ。本物の e2e と同じ文言で要素を探す（UI を変えた PR は、本物の e2e と
@@ -73,7 +73,11 @@ test("予定: 追加した予定が月の画面に出て、読み直しても残
 
 test("リセット: 記録と走っておるタイマーを消し、最初の合成データへ戻る", async ({ guarded: page }) => {
   await page.goto("baby/")
-  const seeded = (await readStore(page)).tables.baby_logs.length
+  // 描画が店を作って保存するのを待ってから数える（開いた直後は描画の前で、店がまだ無いことがある）
+  await expect(page.getByRole("button", { name: "左", exact: true })).toBeVisible()
+  const initial = await persistedStore(page)
+  const seeded = initial.tables.baby_logs.length
+  expect(seeded).toBeGreaterThan(0)
   // 側を替えてから閉じると、計測は走り続ける（端末の保存に残る）
   await page.getByRole("button", { name: "左", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "授乳を記録" })
@@ -96,9 +100,15 @@ test("リセット: 記録と走っておるタイマーを消し、最初の合
   await expect(page.getByRole("button", { name: "左", exact: true })).toBeVisible()
   const keys = await page.evaluate(() => Object.keys(localStorage))
   expect(keys.filter((key) => key.startsWith("irori:feeding-timer"))).toEqual([])
-  const store = await readStore(page)
+  const store = await persistedStore(page)
   expect(store.tables.baby_logs.length).toBe(seeded)
   expect(store.tables.cleaning_logs.filter((row) => row.done_on === "2026-12-04")).toHaveLength(0)
+
+  // 戻した状態は保存されておる：読み直しても、同じ店のまま（消した記録もタイマーも戻らぬ）
+  await page.reload()
+  await expect(page.getByRole("button", { name: "左", exact: true })).toBeVisible()
+  expect(await persistedStore(page)).toEqual(store)
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("irori:feeding-timer")))).toEqual([])
 })
 
 test("使っているソフトウェアのライセンスを、デモの中から開ける", async ({ guarded: page }) => {

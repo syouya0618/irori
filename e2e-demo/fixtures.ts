@@ -45,7 +45,19 @@ export const test = base.extend<{ guarded: Page }>({
 
 export { expect }
 
-/** デモの店（localStorage）を読む。 */
-export async function readStore(page: Page): Promise<{ tables: Record<string, Array<Record<string, unknown>>> }> {
+type DemoStore = { seededAt: string; tables: Record<string, Array<Record<string, unknown>>> }
+
+/** デモの店（localStorage）を読む。無ければ null。 */
+export async function readStore(page: Page): Promise<DemoStore> {
   return page.evaluate(() => JSON.parse(localStorage.getItem("irori-demo:v1") ?? "null"))
+}
+
+/**
+ * 保存された店を読む。店は、画面が最初に描かれる時（demo-store.ts の getDemoState）に合成データを作って
+ * 保存する。静的な HTML は「読み込んでいます」だけで、開いた直後（load の直後）はまだ描画の前のことがある
+ * （CPU を 20 倍遅くすると 5 回中 5 回 null。CI の d36c1840 でも null で落ちた）。ゆえに、在ることを待ってから読む。
+ */
+export async function persistedStore(page: Page): Promise<DemoStore> {
+  await expect.poll(async () => (await readStore(page)) !== null, { message: "デモの店が localStorage に保存される" }).toBe(true)
+  return readStore(page)
 }
