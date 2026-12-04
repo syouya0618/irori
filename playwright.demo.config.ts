@@ -21,7 +21,8 @@ export default defineConfig({
     trace: "retain-on-failure",
     serviceWorkers: "block",
   },
-  projects: [{ name: "demo-chromium", use: { ...devices["Pixel 7"] } }],
+  // 本物の e2e と同じ端末。試験の本体は、この幅（1280×720・touch なし）の Chromium で流して確かめた
+  projects: [{ name: "demo-chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     command: `node scripts/demo/serve.mjs --port ${PORT}`,
     url: `http://127.0.0.1:${PORT}/`,

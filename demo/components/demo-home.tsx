@@ -16,7 +16,7 @@ export function DemoHome() {
         <h1 className="text-2xl font-semibold">うちのログ（デモ）</h1>
         <p className="text-sm text-muted-foreground">
           夫婦の育児の記録・家族の予定・家事をひとつにまとめる PWA の、操作できるデモです。
-          家族も記録も全て架空で、ログインも通信もしません。押した内容はこの browser の中にだけ残ります。
+          家族も記録も全て架空で、ログインはありません。外の server や service とは通信せず、配っている静的なファイルだけを読みます。押した内容はこの browser の中にだけ残ります。
         </p>
       </header>
       <nav aria-label="デモで触れる流れ" className="flex flex-col gap-3">

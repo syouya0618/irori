@@ -105,12 +105,14 @@ jobs:
         run: pnpm demo:build
 
       - name: Cache Playwright browsers
+        # e2e.yml（chromium と webkit）とは別の key にする。同じ key だと、先に終わったこの job の
+        # chromium だけの cache が保存され、以後の E2E が毎回 webkit を取り直す
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: playwright-demo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
-            playwright-${{ runner.os }}-
+            playwright-demo-${{ runner.os }}-
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps
