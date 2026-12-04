@@ -2,7 +2,7 @@
 
 English: [operations.en.md](./operations.en.md)
 
-自分の家族のために irori を動かす人（運用者）向けの手順じゃ。手元で試すだけなら、[README の最短手順](../README.md#手元での最短手順) で足りる。
+自分の家族のために irori を動かす人（運用者）向けの手順じゃ。手元で試すだけなら、[README の最短手順](../README.md#手元での最短手順セルフホスト) で足りる。
 
 **全体の約束**
 

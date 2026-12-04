@@ -62,20 +62,56 @@ English: [README.en.md](./README.en.md)
   - AI の呼び出し（既定 OFF。有効にした場合だけ）
 - **呼ばぬ経路**：有料の AI API には繋ぎません。
 
-### 手元での最短手順
+### 三つの使い方
+
+| 使い方 | 要るもの | 入口 |
+|---|---|---|
+| デモ（DB もログインも不要） | Node.js と pnpm だけ | 上の「デモ」。架空のデータだけで、外の server と通信しません |
+| セルフホスト（自分の家族で使う） | Supabase。手元では Docker と Supabase CLI | 下の「手元での最短手順」と、[運用の手順](./docs/operations.md) |
+| Google カレンダー連携（任意） | セルフホストに加えて、自分の Google Cloud の OAuth client | `env.example` の Google の欄と、[運用の手順](./docs/operations.md)。無くても予定は irori の中だけで動きます |
+
+### 手元での最短手順（セルフホスト）
+
+手元だけの、隔離した DB で動かします。値は全て例です。本番の値・本物の家族の情報は使わないでください。
+
+**前提**（版は CI と同じにそろえます）
+
+- Node.js 24（`.nvmrc`）と pnpm 10.33.2（`package.json` の `packageManager`。`corepack enable` で入ります）
+- Docker（Docker Desktop・OrbStack など）と Supabase CLI 2.101.0（`.github/workflows/e2e.yml` と同じ版）
+- 空いておる port：3000（アプリ）と、54321〜54324・54327・54329（手元の Supabase。`supabase/config.toml`）
+
+**手順**
 
 ```bash
-corepack enable && pnpm install
+corepack enable && pnpm install --frozen-lockfile
 mkdir -p supabase/.temp && printf '17.6.1.156\n' > supabase/.temp/postgres-version   # DB の image を CI と同じ版に固定（下の「セットアップ」の注記）
-supabase start                        # Docker が必要。migration が手元の DB に当たる
-supabase status                       # 表示された API URL と anon key を次の .env.local に書く
-cp env.example .env.local             # 必須は NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY / NEXT_PUBLIC_APP_URL
-pnpm dev                              # http://localhost:3000
+supabase start                        # Docker が必要。migration が手元の DB に当たる（家族のデータは入りません）
+supabase status                       # API URL・anon key・service_role key を表示（手元だけの値）
+cp env.example .env.local
+pnpm dev                              # 開くのは http://127.0.0.1:3000
 ```
 
-- **ログイン**：magic link のメールは、手元の Supabase の Mailpit（`supabase status` に URL が出ます）に届きます。
-- **最初の世帯**：利用者は、運用者の承認が要ります。新しい手元の DB には、承認できる人がまだ一人もいません。最初の利用者は、自分を運用者として登録して承認する SQL を、手元の DB に一度だけ流してください（[承認の手順](./docs/runbooks/approvals.md) の「2.3 運用者の登録」）。
-- **以降の操作**：導入・更新・バックアップ・エクスポート・削除は、[運用の手順](./docs/operations.md) を見てください。
+`.env.local` の必須の 4 つ（鍵は `supabase status` の表示を写します）:
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<supabase status の anon key>
+SUPABASE_SERVICE_ROLE_KEY=<supabase status の service_role key>
+NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000
+```
+
+- **開く URL は `http://127.0.0.1:3000` です（`localhost` ではありません）**：手元の Supabase の認証（GoTrue）は `site_url = "http://127.0.0.1:3000"`（`supabase/config.toml`）で、ログインのリンクの戻り先もこれに合わせます。`localhost` で開くと、リンクが別の origin へ戻り、ログインが完了しません。E2E も同じ URL を使います。
+- **最初のログイン**：`http://127.0.0.1:3000/login` でメールアドレス（例 `owner@example.test`）を送ります。メールは手元の Mailpit（`http://127.0.0.1:54324`）に届きます。リンクを開いてください。
+- **最初の運用者と承認**：ログインすると、承認待ちの画面（`/pending-approval`）になります。新しい DB には承認できる運用者がまだいません。最初の一人だけ、自分を運用者として登録して承認する SQL を、手元の DB に一度だけ流してください。
+  - SQL は、[承認の手順](./docs/runbooks/approvals.md) の「2.3 運用者の登録」にあります（確かめる → 登録 → 承認待ちの時だけ承認 → 確認）。
+  - 流す先は、手元の Studio（`http://127.0.0.1:54323` の SQL Editor）か、`psql postgresql://postgres:postgres@127.0.0.1:54322/postgres` です。どちらも手元だけの既定値です。
+- **最初の世帯**：読み直すと、世帯の作成（`/setup`）になります。世帯の名前（例「試しの家」）を入れて作ると、育児の画面が開きます。家族は、設定の招待リンクから加えます。
+- **動いておるかの確かめ**
+  - `supabase status` で、各サービスが動いておること。
+  - `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/login` が `200` を返すこと。
+  - Mailpit（`http://127.0.0.1:54324`）が開くこと。
+- **止める**：`supabase stop` で止めます（手元の DB のデータは残ります）。同じ repository の別の clone で `supabase start` しておる時は、project_id（`irori`）が同じため、同じ Docker の容器と volume を使います。
+- **以降の操作**：導入・更新・バックアップと復元・エクスポート・削除は [運用の手順](./docs/operations.md)、運用者と承認の権限は [承認の手順](./docs/runbooks/approvals.md)、費用は上の「費用」、セキュリティの報告は [セキュリティポリシー](./SECURITY.md) です。
 
 ## 現在地
 
@@ -122,12 +158,7 @@ pnpm dev                              # http://localhost:3000
 
 詳細な手順とコントリビューション方法は [CONTRIBUTING.md](./CONTRIBUTING.md) を参照してください。
 
-```bash
-pnpm install
-cp env.example .env.local   # 値を記入する
-supabase start               # ローカルスタック（または supabase db push でリモートへ）
-pnpm dev                     # http://localhost:3000
-```
+手元で動かすまでは、上の「手元での最短手順」を見てください。開く URL は `http://127.0.0.1:3000` です。
 
 検証（CI `.github/workflows/ci.yml` と同じ順）:
 
@@ -168,7 +199,10 @@ pnpm e2e:env && pnpm e2e:build && pnpm e2e
 
 本プロジェクトは [MIT License](./LICENSE) の下で公開されています。
 
-同梱フォント Noto Sans JP（`fonts/`）は [SIL Open Font License 1.1](./fonts/OFL.txt) の下で配布されています。
+- 同梱フォント Noto Sans JP（`fonts/`。小児科用の PDF に埋め込みます）は [SIL Open Font License 1.1](./fonts/OFL.txt) の下で配布されています。
+- 画面の文字の Geist と Geist Mono は、build の時に `next/font/google` が Google Fonts から取り込み、アプリの origin から配ります（SIL Open Font License 1.1。repository には同梱していません）。
+- 第三者のデータ（成長の基準値・公的な資料に基づく案内・自治体の RSS）とその使い方は、[THIRD_PARTY_DATA.md](./THIRD_PARTY_DATA.md) を見てください。
+- 操作できるデモ（`demo/`）は、フォントも画像も配りません。
 
 ## 関連ドキュメント
 

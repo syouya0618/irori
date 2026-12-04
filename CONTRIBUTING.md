@@ -4,19 +4,23 @@ irori への貢献に興味を持っていただきありがとうございま�
 
 ## 前提ツール
 
-- Node.js 24 推奨（`.nvmrc` 参照。CI も Node 24 で実行）
-- pnpm 10 以上（`corepack enable` で有効化できます）
-- Supabase アカウント / プロジェクト（または Supabase CLI でのローカル起動）
+- Node.js 24（`.nvmrc` 参照。CI も Node 24 で実行）
+- pnpm 10.33.2（`package.json` の `packageManager`。`corepack enable` で有効化できます）
+- Docker と Supabase CLI 2.101.0（ローカルスタック用。`.github/workflows/e2e.yml` と同じ版）
+
+DB もログインも要らない操作できるデモだけなら、Docker も Supabase も不要です（README の「デモ」）。
 
 ## セットアップ
 
-1. リポジトリを fork して clone する
-2. 依存をインストール: `pnpm install`
-3. 環境変数を設定: `cp env.example .env.local` してから値を記入する
-4. Supabase スキーマを適用する:
-   - **ローカルスタック**: `supabase start`（`supabase/config.toml` と `supabase/migrations/` を反映）
-   - **リモートプロジェクト**: `supabase link --project-ref <project-ref>` の後 `supabase db push`
-5. 開発サーバを起動: `pnpm dev` → http://localhost:3000
+手元で動かす手順（版の固定・`.env.local` の必須の値・最初のログイン・最初の運用者と承認・世帯の作成・動作の確かめ）は、README の「[手元での最短手順（セルフホスト）](./README.md#手元での最短手順セルフホスト)」に一本化しています。要点:
+
+1. リポジトリを fork して clone し、`corepack enable && pnpm install --frozen-lockfile`
+2. DB の image を CI と同じ版に固定して `supabase start`（`supabase/config.toml` と `supabase/migrations/` を反映）
+3. `cp env.example .env.local` し、`supabase status` の値を写す（`NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000`）
+4. 開発サーバを起動: `pnpm dev` → **http://127.0.0.1:3000**（`localhost` ではなく。GoTrue の `site_url` と一致させるため）
+5. ログインのメールは Mailpit（http://127.0.0.1:54324）に届きます。最初の一人は [承認の手順](./docs/runbooks/approvals.md) の「2.3 運用者の登録」で自分を運用者にして承認し、`/setup` で世帯を作ります
+
+リモートの Supabase project へ当てる時は、`supabase link --project-ref <project-ref>` の後に `supabase db push` です（[運用の手順](./docs/operations.md)）。
 
 ## ブランチとコミット
 

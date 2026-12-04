@@ -78,22 +78,56 @@ You can run an **interactive demo** locally. Public hosting on GitHub Pages is b
   - AI calls, only if you turn AI on.
 - **Never called**: paid AI APIs.
 
+## Three ways to use it
+
+| Use | What you need | Where to start |
+|---|---|---|
+| Demo (no database, no sign-in) | Node.js and pnpm only | "Demo" above. Fictional data only; it talks to no outside server |
+| Self-hosting (for your own family) | Supabase; locally, Docker and the Supabase CLI | "Quick start (local)" below and [docs/operations.en.md](./docs/operations.en.md) |
+| Google Calendar integration (optional) | Self-hosting plus your own Google Cloud OAuth client | the Google section of `env.example` and [docs/operations.en.md](./docs/operations.en.md). Without it, events live in irori only |
+
 ## Quick start (local)
 
+This runs against an isolated local database. Every value here is an example; do not use production values or real family data.
+
+**Prerequisites** (the same versions as CI)
+
+- Node.js 24 (`.nvmrc`) and pnpm 10.33.2 (`packageManager` in `package.json`; `corepack enable` installs it)
+- Docker (Docker Desktop, OrbStack, …) and Supabase CLI 2.101.0 (the version in `.github/workflows/e2e.yml`)
+- Free ports: 3000 (the app) and 54321–54324, 54327, 54329 (local Supabase, `supabase/config.toml`)
+
+**Steps**
+
 ```bash
-corepack enable && pnpm install
+corepack enable && pnpm install --frozen-lockfile
 mkdir -p supabase/.temp && printf '17.6.1.156\n' > supabase/.temp/postgres-version   # pin the DB image to the version CI uses
-supabase start                        # needs Docker; applies the migrations to a local database
-supabase status                       # copy the API URL and anon key into .env.local
-cp env.example .env.local             # required: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, NEXT_PUBLIC_APP_URL
-pnpm dev                              # http://localhost:3000
+supabase start                        # needs Docker; applies the migrations to a local database (no family data is loaded)
+supabase status                       # prints the API URL, anon key and service_role key (local-only values)
+cp env.example .env.local
+pnpm dev                              # open http://127.0.0.1:3000
 ```
 
-- **Sign-in**: magic-link e-mails go to the local Mailpit (its URL is printed by `supabase status`).
-- **First household**: a new user must be approved by an operator before creating a household.
-  - A fresh local database has no operator yet.
-  - The first user registers and approves themselves once, with the SQL in section 2.3 ("運用者の登録") of [docs/runbooks/approvals.md](./docs/runbooks/approvals.md) (in Japanese).
-- **Everything after setup**: installing on a host, upgrading, backups, export and deletion are in [docs/operations.en.md](./docs/operations.en.md).
+The four required values in `.env.local` (copy the keys from `supabase status`):
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key from supabase status>
+SUPABASE_SERVICE_ROLE_KEY=<service_role key from supabase status>
+NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000
+```
+
+- **Open `http://127.0.0.1:3000`, not `localhost`**: local Supabase Auth (GoTrue) uses `site_url = "http://127.0.0.1:3000"` (`supabase/config.toml`), and the sign-in link returns there. If you open `localhost`, the link returns to a different origin and sign-in does not complete. The E2E tests use the same URL.
+- **First sign-in**: at `http://127.0.0.1:3000/login`, send a sign-in link to an address such as `owner@example.test`. The e-mail arrives in the local Mailpit (`http://127.0.0.1:54324`); open the link.
+- **First operator and approval**: after signing in you see the pending-approval screen (`/pending-approval`). A fresh database has no operator who could approve you, so the first user registers and approves themselves once.
+  - The SQL is in section 2.3 ("運用者の登録") of [docs/runbooks/approvals.md](./docs/runbooks/approvals.md) (in Japanese): check, register, approve only if still pending, confirm.
+  - Run it in local Studio (`http://127.0.0.1:54323`, SQL Editor) or with `psql postgresql://postgres:postgres@127.0.0.1:54322/postgres`. Both are local-only defaults.
+- **First household**: reload and you get household creation (`/setup`). Enter a name (for example "Test home") and the baby screen opens. Add family members with the invitation link in Settings.
+- **Health check**
+  - `supabase status` shows every service running.
+  - `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/login` prints `200`.
+  - Mailpit (`http://127.0.0.1:54324`) opens.
+- **Stopping**: `supabase stop` (local data is kept). Another clone of this repository that runs `supabase start` shares the same project_id (`irori`), and therefore the same Docker containers and volumes.
+- **Everything after setup**: install, upgrade, backup and restore, export and deletion are in [docs/operations.en.md](./docs/operations.en.md); operators and approval in [docs/runbooks/approvals.md](./docs/runbooks/approvals.md); costs in "Cost" above; reporting security issues in [SECURITY.md](./SECURITY.md).
 
 ## Checks (same order as CI)
 
@@ -112,7 +146,9 @@ All tests use synthetic data only.
 
 - [Contributing guide](./CONTRIBUTING.md), [Code of Conduct](./CODE_OF_CONDUCT.md), [Security policy](./SECURITY.md)
 - Licensed under the [MIT License](./LICENSE).
-- The bundled Noto Sans JP font (`fonts/`) is under the [SIL Open Font License 1.1](./fonts/OFL.txt).
+- The bundled Noto Sans JP font (`fonts/`, embedded in the pediatrician PDF) is under the [SIL Open Font License 1.1](./fonts/OFL.txt).
+- The UI fonts Geist and Geist Mono are fetched from Google Fonts by `next/font/google` at build time and served from the app's own origin (SIL Open Font License 1.1; not bundled in the repository).
+- The interactive demo (`demo/`) serves no fonts and no images.
 - Third-party data and how it is used: [THIRD_PARTY_DATA.md](./THIRD_PARTY_DATA.md).
   - Japanese growth reference statistics.
   - Allergen and child-serving notes based on public guidance.
