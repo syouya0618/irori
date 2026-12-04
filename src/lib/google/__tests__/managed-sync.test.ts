@@ -100,6 +100,16 @@ describe("retired series in the worker",()=>{
     const ended=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:plan}))
     expect(exchanges(ended.rpc)).toHaveLength(1)
   })
+  it("leaves irori's own trim of a retiring master to the stop, but sends any other recurrence to the exchange",async()=>{
+    const plan={etag:"v1",masterEtag:"v5",lines:[...master.recurrence],before:{title:"習い事"},cut:"2027-12-02T15:00:00.000Z",allDay:false,knownCancelled:[]}
+    const own=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:plan}))
+    expect(exchanges(own.rpc)).toEqual([])
+    expect(own.ack).toHaveBeenCalled()
+    const other=await run(()=>({kind:"master",series:"s",retired:true,active:false,stoppedEtag:null,stopPlan:{...plan,lines:["RRULE:FREQ=WEEKLY;UNTIL=20280101T000000Z"]}}))
+    expect(exchanges(other.rpc)).toHaveLength(1)
+    const live=await run(()=>({kind:"master",series:"s",retired:false,active:true,stoppedEtag:null,stopPlan:plan}))
+    expect(exchanges(live.rpc)).toHaveLength(1)
+  })
   it("drops a cancellation irori never knew in a retired series, but not in a live one",async()=>{
     const child={id:"gmaster_20280103T010000Z",etag:"c1",status:"cancelled",recurringEventId:"gmaster",originalStartTime:{dateTime:"2028-01-03T01:00:00.000Z"}}
     const responses=(f: ReturnType<typeof fixture>)=>f.api.mockResolvedValueOnce(Response.json({items:[],nextSyncToken:"s2"}))

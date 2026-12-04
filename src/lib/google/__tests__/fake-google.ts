@@ -5,14 +5,39 @@
  * pessimistic reading, so a test that passes here passes for the worst case:
  *   - trimming a master (RRULE UNTIL) cancels every exception past the new end
  *     and drops its content;
- *   - editing an exception does not change the master's ETag;
+ *   - editing an exception does not change the master's ETag (unless a test sets
+ *     `masterEtagCoversExceptions`, the reading under which the gated trim is safe);
  *   - a recurrence that would start no occurrence is rejected.
+ * Timed series are expanded on the wall clock of the master's time zone (so DST
+ * moves the UTC instant), as Google documents for `start.timeZone`.
  */
 type When = { date?: string; dateTime?: string; timeZone?: string }
 export type FakeEvent = {
   id: string; etag: string; status: "confirmed" | "cancelled"; summary?: string; start?: When; end?: When
-  recurrence?: string[]; recurringEventId?: string; originalStartTime?: When
+  recurrence?: string[]; recurringEventId?: string; originalStartTime?: When; htmlLink?: string
   extendedProperties?: { private?: Record<string, string>; shared?: Record<string, string> }
+}
+
+const formats = new Map<string, Intl.DateTimeFormat>()
+/** Offset (ms) of `zone` from UTC at the instant `ms`. */
+function zoneOffset(ms: number, zone: string): number {
+  if (zone === "Asia/Tokyo") return 9 * 3_600_000
+  let format = formats.get(zone)
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    formats.set(zone, format)
+  }
+  const parts = Object.fromEntries(format.formatToParts(new Date(ms)).map(part => [part.type, part.value]))
+  return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second)) - Math.floor(ms / 1000) * 1000
+}
+/** The same wall-clock time `days` later in `zone`. */
+function addZonedDays(ms: number, days: number, zone: string): number {
+  if (zone === "Asia/Tokyo") return ms + days * DAY
+  const wall = ms + zoneOffset(ms, zone) + days * DAY
+  let guess = wall - zoneOffset(wall, zone)
+  guess = wall - zoneOffset(guess, zone)
+  return guess
 }
 type Point = string | number
 export type FakeRequest = { method: string; path: string; query: URLSearchParams; ifMatch: string | null; body: unknown }
@@ -43,20 +68,33 @@ export class FakeGoogle {
   private log: { seq: number; id: string }[] = []
   expiredBefore = 0
   hideExceptionsInListing = false
+  /** Point 1 holds: creating, changing or cancelling an occurrence gives its master a new ETag. */
+  masterEtagCoversExceptions = false
   hooks: { before?: Hook; afterWrite?: Hook } = {}
+  /** The version generated occurrences derive their ETags from; changes only with a write to the master itself. */
+  private readonly seriesVersion = new Map<string, string>()
 
   constructor(readonly calendar: string) {}
 
   private nextEtag() { return `"e${this.etags++}"` }
   private touch(id: string) { this.log.push({ seq: ++this.seq, id }) }
+  private occurrenceChanged(masterId: string | undefined) {
+    const master = masterId ? this.events.get(masterId) : undefined
+    if (!this.masterEtagCoversExceptions || !master) return
+    this.events.set(master.id, { ...master, etag: this.nextEtag() })
+    this.touch(master.id)
+  }
+  htmlLink(id: string) { return "https://calendar.google.com/calendar/event?eid=" + Buffer.from(id + " " + this.calendar).toString("base64url") }
 
-  addMaster(id: string, input: { summary: string; start: Point; minutes?: number; days?: number; recurrence: string[]; marker?: string }) {
+  addMaster(id: string, input: { summary: string; start: Point; minutes?: number; days?: number; recurrence: string[]; marker?: string; timeZone?: string }) {
     const allDay = typeof input.start === "string"
+    const zone = input.timeZone ?? "Asia/Tokyo"
     const end = allDay ? shift(input.start as string, input.days ?? 1) : (input.start as number) + (input.minutes ?? 60) * 60_000
     const event: FakeEvent = { id, etag: this.nextEtag(), status: "confirmed", summary: input.summary,
-      start: { ...when(input.start), ...(allDay ? {} : { timeZone: "Asia/Tokyo" }) }, end: { ...when(end), ...(allDay ? {} : { timeZone: "Asia/Tokyo" }) },
-      recurrence: [...input.recurrence], ...(input.marker ? { extendedProperties: { private: { iroriMirror: input.marker } } } : {}) }
+      start: { ...when(input.start), ...(allDay ? {} : { timeZone: zone }) }, end: { ...when(end), ...(allDay ? {} : { timeZone: zone }) },
+      recurrence: [...input.recurrence], htmlLink: this.htmlLink(id), ...(input.marker ? { extendedProperties: { private: { iroriMirror: input.marker } } } : {}) }
     this.events.set(id, event)
+    this.seriesVersion.set(id, event.etag)
     this.touch(id)
     return event
   }
@@ -85,7 +123,7 @@ export class FakeGoogle {
       const end = parts.has("UNTIL") ? parseBasic(parts.get("UNTIL")!, allDay) : null
       let current = first
       for (let n = 1; n < count && out.length < limit; n++) {
-        current = typeof current === "string" ? shift(current, step) : current + step * DAY
+        current = typeof current === "string" ? shift(current, step) : addZonedDays(first as number, n * step, master.start!.timeZone ?? "Asia/Tokyo")
         if (end !== null && current > end) break
         if (until !== undefined && current > until) break
         out.push(current)
@@ -100,8 +138,9 @@ export class FakeGoogle {
   private generated(master: FakeEvent, point: Point): FakeEvent {
     const allDay = this.allDay(master)
     const end: Point = allDay ? shift(point as string, this.duration(master)) : (point as number) + this.duration(master)
-    return { id: this.instanceId(master.id, point), etag: `"g-${master.etag}-${basic(point)}"`, status: "confirmed", summary: master.summary,
-      start: when(point), end: when(end), recurringEventId: master.id, originalStartTime: when(point) }
+    const id = this.instanceId(master.id, point)
+    return { id, etag: `"g-${this.seriesVersion.get(master.id) ?? master.etag}-${basic(point)}"`, status: "confirmed", summary: master.summary,
+      start: when(point), end: when(end), recurringEventId: master.id, originalStartTime: when(point), htmlLink: this.htmlLink(id) }
   }
 
   private exceptionsOf(masterId: string) {
@@ -130,13 +169,14 @@ export class FakeGoogle {
     return this.anchors(master, point).includes(point) ? { master, point } : null
   }
 
-  /** A Google-side edit of one occurrence (e.g. by a spouse). Does not touch the master ETag. */
+  /** A Google-side edit of one occurrence (e.g. by a spouse). Touches the master ETag only under `masterEtagCoversExceptions`. */
   editOccurrence(masterId: string, point: Point, patch: Partial<Pick<FakeEvent, "summary" | "start" | "end">>) {
     const id = this.instanceId(masterId, point)
     const base = this.events.get(id) ?? this.generated(this.events.get(masterId)!, point)
     const next = { ...base, ...patch, etag: this.nextEtag(), status: "confirmed" as const }
     this.events.set(id, next)
     this.touch(id)
+    this.occurrenceChanged(masterId)
     return next
   }
   cancelOccurrence(masterId: string, point: Point) {
@@ -145,6 +185,7 @@ export class FakeGoogle {
     const next: FakeEvent = { id, etag: this.nextEtag(), status: "cancelled", recurringEventId: masterId, originalStartTime: base.originalStartTime }
     this.events.set(id, next)
     this.touch(id)
+    this.occurrenceChanged(masterId)
     return next
   }
 
@@ -204,6 +245,7 @@ export class FakeGoogle {
       if (current.recurrence) throw new Error("the stop must never DELETE a master")
       this.events.set(id, { id, etag: this.nextEtag(), status: "cancelled", recurringEventId: current.recurringEventId, originalStartTime: current.originalStartTime })
       this.touch(id)
+      this.occurrenceChanged(current.recurringEventId)
       return new Response(null, { status: 204 })
     }
     const body = (request.body ?? {}) as Partial<FakeEvent>
@@ -222,6 +264,8 @@ export class FakeGoogle {
     }
     this.events.set(id, next)
     this.touch(id)
+    if (current.recurrence) this.seriesVersion.set(id, next.etag)
+    else this.occurrenceChanged(current.recurringEventId)
     return Response.json(next)
   }
 

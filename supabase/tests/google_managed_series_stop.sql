@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(35);
+SELECT plan(53);
 INSERT INTO households(id,name) VALUES('11000000-0000-4000-8000-000000000001','stop fixture');
 INSERT INTO auth.users(id,email) VALUES('21000000-0000-4000-8000-000000000001','stop-one@example.test'),('21000000-0000-4000-8000-000000000002','stop-two@example.test');
 UPDATE profiles SET household_id='11000000-0000-4000-8000-000000000001',is_approved=true,role='member'
@@ -72,7 +72,7 @@ SELECT is((pg_temp.plan())->>'reason','legacy','a #278 single-event copy is neve
 DELETE FROM google_legacy_series WHERE calendar_id=pg_temp.cal();
 
 SELECT ok(NOT pg_temp.record('plan','{"etag":"other","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a plan for another master version is refused');
-SELECT ok(NOT pg_temp.record('plan','{"etag":"g1","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991231"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a plan that would rewrite the master is refused');
+SELECT ok(NOT pg_temp.record('plan','{"etag":"g1","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991231"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a plan that would rewrite the master without naming the version it writes against is refused');
 SELECT ok(pg_temp.record('plan','{"etag":"g1","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":["g-stop-far-plain"]}'),'the plan is durable before the occurrence cancellations');
 SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->'stopPlan'->>'etag','g1','the plan is visible to the worker');
 
@@ -95,5 +95,48 @@ SELECT is((SELECT jsonb_build_array(retired_master,stopped_etag,etag,stop_plan I
 SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-stop-master')->>'stoppedEtag','g1','the same version is never re-retired');
 SELECT ok(NOT pg_temp.record('plan','{"etag":"g1","lines":null,"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),'a stopped series accepts no new plan');
 SELECT throws_ok($$SELECT google_managed_stop_plan(pg_temp.cal(),now()+interval '11 minutes','g-stop-master')$$,'P0002',NULL,'a stale lease cannot read the plan');
+
+-- 20261204100001: recording a trim of the master (the worker's path behind
+-- MASTER_TRIM_VERIFIED, closed). A second series, retired the same way.
+CREATE FUNCTION pg_temp.trec(step text,payload jsonb) RETURNS boolean LANGUAGE sql AS $$
+ SELECT google_managed_stop_record(pg_temp.cal(),pg_temp.lease(),'g-trim-master',step,payload)
+$$;
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-trim-master','present',pg_temp.master_doc('["RRULE:FREQ=WEEKLY"]'),'t1',null,
+ '41000000-0000-4000-8000-000000000010',true)->>'action','none','a second Google series');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-trim-1','present',pg_temp.day_doc('週1の習い事'),'ti1',null,
+ '41000000-0000-4000-8000-000000000010',false,(current_date+1)::text)->>'action','none','with one occurrence');
+CREATE TEMP TABLE reviewed2 AS SELECT e.id,e.updated_at,e.series_id,public.calendar_series_revision(e.series_id) AS revision
+ FROM calendar_events e WHERE e.series_id='41000000-0000-4000-8000-000000000010';
+SELECT is((SELECT count(*) FROM delete_managed_calendar_series((SELECT series_id FROM reviewed2),(SELECT id FROM reviewed2),(SELECT updated_at FROM reviewed2),(SELECT revision FROM reviewed2))),1::bigint,'the family deletes the second series');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-trim-master','present',pg_temp.master_doc('["RRULE:FREQ=WEEKLY"]'),'t1',null,
+ '41000000-0000-4000-8000-000000000010',true)->>'action','none','its master is retired');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-trim-1','present',pg_temp.day_doc('週1の習い事'),'ti1',null,
+ '41000000-0000-4000-8000-000000000010',false,(current_date+1)::text)->>'action','delete','its occurrence is cancelled through its own ETag');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-trim-1','cancelled',NULL,'ti2',null,
+ '41000000-0000-4000-8000-000000000010',false,(current_date+1)::text)->>'action','none','and the cancellation is acknowledged');
+
+SELECT ok(NOT pg_temp.trec('plan','{"etag":"t1","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991230"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),
+ 'a trim plan must name the master version it writes against');
+SELECT ok(NOT pg_temp.trec('plan','{"etag":"t1","masterEtag":"t5","lines":["X-RULE:FREQ=WEEKLY"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),
+ 'a trim plan carries recurrence lines only');
+SELECT ok(NOT pg_temp.trec('plan',jsonb_build_object('etag','t1','masterEtag','t5','lines',jsonb_build_array(E'RRULE:FREQ=WEEKLY\nX-INJECTED:1'),
+ 'cut','2099-12-31','allDay',true,'knownCancelled','[]'::jsonb)),'a trim plan line cannot carry a line break');
+SELECT ok(NOT pg_temp.trec('plan','{"etag":"other","masterEtag":"t5","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991230"],"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),
+ 'a trim plan still needs the version recorded at retirement');
+SELECT ok(pg_temp.trec('plan','{"etag":"t1","masterEtag":"t5","lines":["RRULE:FREQ=WEEKLY;UNTIL=20991230"],"before":{"title":"週1の習い事"},"cut":"2099-12-31","allDay":true,"knownCancelled":[]}'),
+ 'a trim plan naming its version is durable before the write');
+SELECT is(google_managed_series_context(pg_temp.cal(),pg_temp.lease(),'g-trim-master')->'stopPlan'->'lines','["RRULE:FREQ=WEEKLY;UNTIL=20991230"]'::jsonb,
+ 'the planned lines are visible to the worker, which leaves its own trim to the stop');
+SELECT ok(pg_temp.trec('withhold','{"reason":"trim_unprotected"}'),'trim_unprotected is an allowed reason');
+SELECT ok((SELECT stop_plan->'lines' FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-trim-master')='["RRULE:FREQ=WEEKLY;UNTIL=20991230"]'::jsonb,
+ 'withholding without abandoning keeps the planned lines');
+SELECT ok(NOT pg_temp.trec('stopped',jsonb_build_object('etag','t6','doc',pg_temp.master_doc('["RRULE:FREQ=WEEKLY;UNTIL=20991231"]'))),
+ 'a new master version is refused unless its rule is exactly the planned one');
+SELECT ok(NOT pg_temp.trec('stopped',jsonb_build_object('etag','t6','doc',pg_temp.master_doc('["RRULE:FREQ=WEEKLY;UNTIL=20991230"]')||jsonb_build_object('title','別の題'))),
+ 'a new master version is refused when more than the rule changed');
+SELECT ok(pg_temp.trec('stopped',jsonb_build_object('etag','t6','doc',pg_temp.master_doc('["RRULE:FREQ=WEEKLY;UNTIL=20991230"]'))),
+ 'the trimmed master is recorded as stopped at its new version');
+SELECT is((SELECT jsonb_build_array(retired_master,stopped_etag,etag,stop_plan IS NULL) FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-trim-master'),
+ '[false,"t6","t6",true]'::jsonb,'the stop keeps the trimmed version, so the worker leaves that master alone');
 SELECT * FROM finish();
 ROLLBACK;

@@ -33,6 +33,13 @@ describe("deletion of a recurring series", () => {
     expect(text.textContent).not.toMatch(/止めました|停止しました/)
     expect(screen.getByText(/以前に接続していた Google アカウントの専用カレンダー/)).toBeInTheDocument()
   })
+  it("says, where an end date could not be set safely, that none was set and how to end the series in Google", async () => {
+    await open({ ...base, retiring: true, pending: true, stops: [{ title: "習い事", retiring: true, reason: "trim_unprotected", count: 0 }] })
+    const text = await screen.findByText(/「習い事」: この Google カレンダーでは、家族が個別に変えた回を守りながら/)
+    expect(text.textContent).toMatch(/終了日は付けていません。/)
+    expect(text.textContent).toMatch(/Google カレンダーでシリーズに今日から 1 年以内の終了日を設定し/)
+    expect(text.textContent).not.toMatch(/止めました|停止しました/)
+  })
   it("shows nothing for a stopped series, and the generic text while no reason is known", async () => {
     await open({ ...base, retiring: true, pending: true, stops: [{ title: "旧", retiring: false, reason: "listing_incomplete", count: 0 }] })
     expect(await screen.findByText(/繰り返しの個別回を確認中です/)).toBeInTheDocument()

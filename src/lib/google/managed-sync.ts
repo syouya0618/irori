@@ -77,6 +77,13 @@ async function exchange(ctx: Lease, id: string, item: Wire | null, cancelled: bo
 
 class ParentConflict extends Error {}
 
+function sameRecordedLines(recurrence: unknown, stopPlan: unknown) {
+  if (!Array.isArray(recurrence) || !stopPlan || typeof stopPlan!=="object" || Array.isArray(stopPlan)) return false
+  const lines=(stopPlan as {lines?: unknown}).lines
+  if (!Array.isArray(lines) || !lines.length || ![...lines,...recurrence].every(line=>typeof line==="string")) return false
+  return JSON.stringify([...recurrence].sort())===JSON.stringify([...lines].sort())
+}
+
 async function processEvent(ctx: Lease, requestedId: string, listedCancelled=false, parentOnly=false) {
   const context=await seriesContext(ctx,requestedId)
   if (context.kind==="retired") return
@@ -96,6 +103,10 @@ async function processEvent(ctx: Lease, requestedId: string, listedCancelled=fal
   // A master already stopped at this exact version needs nothing more.
   if (context.kind==="master" && context.retired===true && item && item.status!=="cancelled" &&
       typeof context.stoppedEtag==="string" && context.stoppedEtag===item.etag) return
+  // irori's own trim of a retiring master (series-stop.ts, behind its gate) is
+  // not a family edit: the stop finishes it. Any other recurrence (an end date
+  // the owner set in Google, say) still goes to the exchange.
+  if (context.kind==="master" && context.retired===true && item && item.status!=="cancelled" && sameRecordedLines(item.recurrence,context.stopPlan)) return
   const master=Boolean(item?.recurrence || context.kind==="master")
   let seriesId=typeof context.series==="string" ? context.series : master ? managedSeriesId(ctx.calendar,id) : null
   const parentId = item?.recurringEventId ?? (context.kind === "instance" && typeof context.master === "string" ? context.master : null)
