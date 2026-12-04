@@ -15,7 +15,8 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
-          include: ["src/**/__tests__/**/*.test.ts"],
+          // demo/ は操作できるデモ（別の Next の project）。偽の action と店の試験を同じ CI で回す
+          include: ["src/**/__tests__/**/*.test.ts", "demo/**/__tests__/**/*.test.ts"],
         },
       },
       {

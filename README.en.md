@@ -6,10 +6,19 @@ A home-management PWA that keeps a couple's baby log, family calendar and chores
 
 ## Demo
 
-- **An interactive demo is in preparation.**
-  - It uses fictional data only.
-  - Everything it saves stays in your browser.
-  - Design notes: [docs/oss/demo-feasibility.md](./docs/oss/demo-feasibility.md) (in Japanese).
+You can run an **interactive demo** locally. It is not hosted anywhere yet.
+
+- **Flows**: the feeding timer, one-tap cleaning and the calendar. Meals-to-shopping is not in the demo yet.
+- **Data**: the family and all records are fictional. There is no sign-in and no network traffic. What you press stays in your browser, and "リセット" (reset) restores the initial data.
+- **How it works**: the demo renders the real screen components. Only the save functions are swapped for in-browser fakes. Design notes: [docs/oss/demo-feasibility.md](./docs/oss/demo-feasibility.md) (in Japanese).
+- **Run it**: no Supabase or Docker needed. Open `http://127.0.0.1:3100/`.
+
+  ```bash
+  corepack enable && pnpm install
+  pnpm demo:build    # static HTML in demo/out, checked for anything that reaches a real server
+  pnpm demo:serve    # http://127.0.0.1:3100/
+  ```
+
 - The maintainer's own deployment for their family is **not** a demo and is not public.
 
 ## Who it is for

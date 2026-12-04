@@ -77,3 +77,54 @@ jobs:
         # 瞬間切替へ退行し、しかも grep transition-all は 0 件のままゆえ
         # 「直った」ように見える。
         run: ./scripts/check-transition-all.py --strict
+
+  demo:
+    # 操作できるデモ（demo/。架空のデータ・保存は browser の中だけ）を、本物の component を変えた
+    # PR と同じ PR で確かめる。DB も認証も起こさぬゆえ、E2E（e2e.yml）とは別の軽い job にする。
+    # - build: 差し替え（demo/next.config.ts の resolveAlias）が外れて本物の Server Action が混ざると、
+    #   static export が build を拒む。Supabase の client が混ざれば check-export.mjs が落とす
+    # - e2e: 授乳タイマー・掃除のワンタップ・予定・リセットを操作する。外への request・/api/ への
+    #   request・console の error が一つでも出れば落ちる（e2e-demo/fixtures.ts）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the demo and check the export
+        run: pnpm demo:build
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium --with-deps
+
+      - name: Operate the demo
+        run: pnpm demo:e2e
+
+      - name: Upload demo Playwright artifacts
+        # 架空のデータだけの画面の trace と report。秘密も実データも持たぬ
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: demo-playwright-artifacts
+          path: |
+            playwright-report-demo/
+            test-results/
+          retention-days: 7
