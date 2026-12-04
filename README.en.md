@@ -6,7 +6,7 @@ A home-management PWA that keeps a couple's baby log, family calendar and chores
 
 ## Demo
 
-You can run an **interactive demo** locally. It is not hosted anywhere yet.
+You can run an **interactive demo** locally. Public hosting on GitHub Pages is being prepared: CI deploys what is on main after the checks below pass. The public URL will be added here once it has been confirmed to open.
 
 - **Flows**: the feeding timer, one-tap cleaning and the calendar. Meals-to-shopping is not in the demo yet.
 - **Data**: the family and all records are fictional. There is no sign-in. The demo talks to no outside server or service; it only loads the static files it is served from. What you press stays in your browser, and "リセット" (reset) restores the initial data.
@@ -19,6 +19,7 @@ You can run an **interactive demo** locally. It is not hosted anywhere yet.
   pnpm demo:serve    # http://127.0.0.1:3100/
   ```
 
+- **Try it under the public path**: `DEMO_BASE_PATH=/irori pnpm demo:build`, then `DEMO_BASE_PATH=/irori pnpm demo:serve`, and open `http://127.0.0.1:3100/irori/`. CI builds and operates the demo this way.
 - The maintainer's own deployment for their family is **not** a demo and is not public.
 
 ## Who it is for

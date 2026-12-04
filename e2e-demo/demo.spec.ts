@@ -3,25 +3,28 @@ import { expect, readStore, test } from "./fixtures"
 /**
  * 操作できるデモの代表の流れ。本物の e2e と同じ文言で要素を探す（UI を変えた PR は、本物の e2e と
  * この試験が同時に落ちる = デモへの反映を忘れぬ）。流れを足したら、ここにも 1 本足す。
+ *
+ * path は前置き（`DEMO_BASE_PATH`。Pages では `/irori`）に対する相対で書く。`/baby/` と書くと前置きを
+ * 飛び越し、Pages では別の site を開く。CI はこの試験を `/irori` の下で流す（ci.yml の demo）。
  */
 
 test("入口から 3 つの流れへ行ける", async ({ guarded: page }) => {
-  await page.goto("/")
+  await page.goto("./")
   await expect(page.getByRole("heading", { name: "うちのログ（デモ）" })).toBeVisible()
   const flows = page.getByRole("navigation", { name: "デモで触れる流れ" })
   for (const [label, path] of [
-    ["授乳タイマー", "/baby/"],
-    ["掃除のワンタップ", "/chores/cleaning/"],
-    ["予定", "/calendar/"],
+    ["授乳タイマー", "baby/"],
+    ["掃除のワンタップ", "chores/cleaning/"],
+    ["予定", "calendar/"],
   ] as const) {
     await flows.getByRole("link", { name: new RegExp(label) }).click()
     await expect(page).toHaveURL(path)
-    await page.goto("/")
+    await page.goto("./")
   }
 })
 
 test("授乳タイマー: 左右を測って停めると、記録に残る", async ({ guarded: page }) => {
-  await page.goto("/baby/")
+  await page.goto("baby/")
   await page.getByRole("button", { name: "左", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "授乳を記録" })
   await expect(dialog).toBeVisible()
@@ -44,7 +47,7 @@ test("授乳タイマー: 左右を測って停めると、記録に残る", asy
 })
 
 test("掃除のワンタップ: 完了を押すと記録され、取り消せる", async ({ guarded: page }) => {
-  await page.goto("/chores/cleaning/")
+  await page.goto("chores/cleaning/")
   await page.getByRole("checkbox", { name: "お風呂の排水口を完了にする" }).click()
   await expect(page.getByText("「お風呂の排水口」を完了にしました。").first()).toBeVisible()
   let store = await readStore(page)
@@ -57,7 +60,7 @@ test("掃除のワンタップ: 完了を押すと記録され、取り消せる
 })
 
 test("予定: 追加した予定が月の画面に出て、読み直しても残る", async ({ guarded: page }) => {
-  await page.goto("/calendar/")
+  await page.goto("calendar/")
   await page.getByRole("button", { name: /追加/ }).last().click()
   const dialog = page.getByRole("dialog", { name: "予定を追加" })
   await dialog.getByRole("textbox", { name: "タイトル" }).fill("デモの e2e の予定")
@@ -69,7 +72,7 @@ test("予定: 追加した予定が月の画面に出て、読み直しても残
 })
 
 test("リセット: 記録と走っておるタイマーを消し、最初の合成データへ戻る", async ({ guarded: page }) => {
-  await page.goto("/baby/")
+  await page.goto("baby/")
   const seeded = (await readStore(page)).tables.baby_logs.length
   // 側を替えてから閉じると、計測は走り続ける（端末の保存に残る）
   await page.getByRole("button", { name: "左", exact: true }).click()
@@ -80,16 +83,16 @@ test("リセット: 記録と走っておるタイマーを消し、最初の合
   const timerKeys = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("irori:feeding-timer")))
   expect(timerKeys.length).toBeGreaterThan(0)
 
-  await page.goto("/chores/cleaning/")
+  await page.goto("chores/cleaning/")
   await page.getByRole("checkbox", { name: "お風呂の排水口を完了にする" }).click()
   await expect(page.getByText("「お風呂の排水口」を完了にしました。").first()).toBeVisible()
 
-  await page.goto("/settings/")
+  await page.goto("settings/")
   await page.getByRole("button", { name: "デモをリセット" }).click()
   const reloaded = page.waitForEvent("load")
   await page.getByRole("button", { name: "消して始め直す" }).click()
   await reloaded
-  await page.goto("/baby/")
+  await page.goto("baby/")
   await expect(page.getByRole("button", { name: "左", exact: true })).toBeVisible()
   const keys = await page.evaluate(() => Object.keys(localStorage))
   expect(keys.filter((key) => key.startsWith("irori:feeding-timer"))).toEqual([])
@@ -106,10 +109,10 @@ test("デモに無い画面は、デモの入口へ案内する", async ({ page,
       outside.push(request.url())
     }
   })
-  const response = await page.goto("/baby/sleep/")
+  const response = await page.goto("baby/sleep/")
   expect(response?.status()).toBe(404)
   await expect(page.getByRole("heading", { name: "この画面はデモにありません" })).toBeVisible()
   await page.getByRole("link", { name: "デモの入口へ" }).click()
-  await expect(page).toHaveURL("/")
+  await expect(page).toHaveURL("./")
   expect(outside).toEqual([])
 })

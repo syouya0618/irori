@@ -3,6 +3,7 @@ import { expect, test as base, type Page } from "@playwright/test"
 /**
  * デモの e2e の共通の守り。どの試験でも、次のどれかが一つでも起きれば落とす:
  * - 配っておる origin の外への request（デモは外へ出ぬ）
+ * - 前置き（`DEMO_BASE_PATH`、Pages では `/irori`）の外への request。Pages では、そこは別の site か 404 じゃ
  * - `/api/` への request（デモは server を持たぬ。答えは browser の中の `demo-api.ts`）
  * - console の error・捕まらなかった例外（`demo-api.ts` も偽の client も、扱わぬものは console.error で残す）
  *
@@ -11,16 +12,26 @@ import { expect, test as base, type Page } from "@playwright/test"
  */
 
 export const FIXED_NOW = new Date("2026-12-04T12:00:00+09:00")
+/** playwright.demo.config.ts と同じ前置き。空なら `/` の下で配っておる。 */
+export const BASE_PATH = (process.env.DEMO_BASE_PATH ?? "").trim().replace(/\/$/, "")
+
+/** 守りの判定（試験の外からも同じ判定を使えるよう、純粋な関数にしておく）。 */
+export function requestProblem(raw: string, origin: string): string | null {
+  const url = new URL(raw)
+  if (url.protocol === "data:" || url.protocol === "blob:") return null
+  if (url.origin !== origin) return `外への request: ${raw}`
+  if (!url.pathname.startsWith(`${BASE_PATH}/`)) return `前置き（${BASE_PATH || "/"}）の外への request: ${raw}`
+  if (url.pathname.startsWith(`${BASE_PATH}/api/`) || url.pathname.startsWith("/api/")) return `API への request: ${raw}`
+  return null
+}
 
 export const test = base.extend<{ guarded: Page }>({
   guarded: async ({ page, baseURL }, use) => {
     const origin = new URL(baseURL!).origin
     const problems: string[] = []
     page.on("request", (request) => {
-      const url = new URL(request.url())
-      if (url.protocol === "data:" || url.protocol === "blob:") return
-      if (url.origin !== origin) problems.push(`外への request: ${request.url()}`)
-      else if (url.pathname.startsWith("/api/")) problems.push(`API への request: ${request.url()}`)
+      const problem = requestProblem(request.url(), origin)
+      if (problem) problems.push(problem)
     })
     page.on("console", (message) => {
       if (message.type() === "error") problems.push(`console.error: ${message.text()}`)

@@ -9,6 +9,8 @@
  * - Server Action の参照（`createServerReference("<id>", …)` の呼び出し。React の runtime が持つ
  *   関数の定義そのものは数えぬ）
  * - 入口の頁の欠け
+ * - HTML の参照（`src`・`href`）が、外の site か、前置き（`DEMO_BASE_PATH`。Pages では `/irori`）の外を指すこと
+ *   （Pages では前置きの外は別の site か 404。外の site はデモが外へ出ることになる）
  * 差し替え（`demo/next.config.ts` の resolveAlias）が外れると、ここか build が落ちる。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs"
@@ -16,6 +18,20 @@ import path from "node:path"
 
 const index = process.argv.indexOf("--dir")
 const root = path.resolve(index !== -1 ? process.argv[index + 1] : "demo/out")
+// build と同じ値を読む（package.json の demo:build は同じ環境で build とこの点検を続けて流す）
+const basePath = (process.env.DEMO_BASE_PATH ?? "").trim().replace(/\/$/, "")
+
+/** HTML の参照の問題。相対の参照・`data:`・頁の中の `#` は許す。 */
+function referenceProblems(html, file) {
+  const problems = []
+  for (const match of html.matchAll(/\s(?:src|href)="([^"]*)"/g)) {
+    const ref = match[1]
+    if (ref === "" || ref.startsWith("#") || ref.startsWith("data:")) continue
+    if (/^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith("//")) problems.push(`外を指す参照 ${ref}: ${file}`)
+    else if (ref.startsWith("/") && !ref.startsWith(`${basePath}/`)) problems.push(`前置き（${basePath || "/"}）の外を指す参照 ${ref}: ${file}`)
+  }
+  return problems
+}
 
 const REQUIRED_PAGES = [
   "index.html",
@@ -64,6 +80,7 @@ for (const file of files(root)) {
   for (const { name, pattern } of FORBIDDEN) {
     if (pattern.test(text)) failures.push(`${name}: ${path.relative(root, file)}`)
   }
+  if (file.endsWith(".html")) failures.push(...referenceProblems(text, path.relative(root, file)))
 }
 
 if (scanned === 0) failures.push(`走査する file が無い: ${root}`)
@@ -73,4 +90,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`)
   process.exit(1)
 }
-console.log(`demo export check: ok（${scanned} files）`)
+console.log(`demo export check: ok（${scanned} files、前置き ${basePath || "/"}）`)

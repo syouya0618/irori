@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
   // 外の画像を取りに行かぬよう、空の icon を明示する（無いと browser が /favicon.ico を探して 404 を出す）
   icons: { icon: "data:," },
+  // 配った commit の印（demo/next.config.ts）。公開の後に、実際のデモが入れ替わったかを外から確かめる
+  other: { "irori-demo-commit": process.env.IRORI_DEMO_COMMIT ?? "local" },
 }
 
 export const viewport: Viewport = {

@@ -19,6 +19,12 @@ import type { NextConfig } from "next"
 
 const repoRoot = path.join(__dirname, "..")
 const basePath = (process.env.DEMO_BASE_PATH ?? "").trim().replace(/\/$/, "")
+/**
+ * 配ったデモがどの commit かの印（`<meta name="irori-demo-commit">`）。CI の `GITHUB_SHA` を使い、
+ * 手元の build では "local"。ci.yml の demo-pages は、配った後に匿名で開いてこの印を確かめる。
+ */
+const githubSha = process.env.GITHUB_SHA?.trim() ?? ""
+const commit = /^[0-9a-f]{40}$/.test(githubSha) ? githubSha : "local"
 
 export const DEMO_ALIASES: Record<string, string> = {
   "@/app/(main)/baby/actions": "./fakes/baby-actions.ts",
@@ -39,6 +45,7 @@ const nextConfig: NextConfig = {
   env: {
     IRORI_BUILD_SHA: "demo",
     IRORI_DEMO_BASE_PATH: basePath,
+    IRORI_DEMO_COMMIT: commit,
   },
   turbopack: {
     root: repoRoot,
