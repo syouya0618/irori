@@ -6,6 +6,37 @@ Draft #279（Google 専用カレンダーの双方向同期）を本番へ入れ
 - **担う人**：手順はすべて本人が行う。agent は本番の DB・Vercel・Google に書き込まぬ。
 - **確かめた範囲**：2026-12-05 時点で確かめたのは、下の「事実」に書いたものだけ。
 
+## 本人の一回の作業（この順に。どれかが止まれば、その先へ進まぬ）
+
+agent は本番の DB・配備・Google、OAuth の同意、資格情報に触れぬ。下は全て本人が行う。
+
+1. **実 Google の論点 3（試験専用のアカウントだけ。約 10 分）**：下の「論点 3 の手順」。★1 が 412、★2 が 204 でなければ止める。
+2. **旧共有の停止と再開（推奨。隔離した手元の環境）**：下の 1-5。行わぬ時は、そのことを記録して進む。DB の側は CI の job、画面の側は単体試験で確かめてある。実際の Google と画面では、まだ確かめておらぬ。
+3. **本番を読むだけの確認**：下の 0（0-5 の件数を含む）。
+4. **バックアップ**：[運用の手順](../operations.md) §3。
+5. **DB**：下の 2 の 1〜2（`--dry-run` で 4 本だけ → `db push` → `google_managed_sync_ready()` が true）。ここで止めても、#278 のコードのまま動く。
+6. **merge**：下の 2 の 3〜4。merge の後も、双方向は誰かが「共有を開始」を押すまで Google に書かぬ。
+7. **家族の再開**：1 が通った後に、#278 で共有しておった人が「共有を開始」を一回押す（下の「既存の利用者への案内」）。下の 3 の止める条件を見る。
+
+### 論点 3 の手順（試験専用のアカウントだけ）
+
+- 道具：Google OAuth 2.0 Playground（https://developers.google.com/oauthplayground）。試験用アカウントだけにログインした、別の browser profile か private window で開く。同意は、そのアカウントで一回だけ（scope `https://www.googleapis.com/auth/calendar`）。irori のアプリと OAuth client は使わぬ。
+- Playground で header を足せぬ時は、Playground の access token を自分の端末の curl に渡して同じ要求を送る（token はどこにも貼らぬ）。
+- ETag は、返った値を**二重引用符ごと**そのまま If-Match に貼る。引用符を外すと、条件が効いておるかに関わらず 412 になる。
+- 返すのは ★ の status と真偽だけ。ID・ETag・token・画面写真は返さぬ。
+
+1. `POST https://www.googleapis.com/calendar/v3/calendars`、body `{"summary":"[irori検証] 412"}` → `id` を CAL とする。
+2. `POST https://www.googleapis.com/calendar/v3/calendars/CAL/events?sendUpdates=none`、body `{"summary":"[irori検証] 週次","start":{"dateTime":"2027-01-04T10:00:00+09:00","timeZone":"Asia/Tokyo"},"end":{"dateTime":"2027-01-04T11:00:00+09:00","timeZone":"Asia/Tokyo"},"recurrence":["RRULE:FREQ=WEEKLY"]}` → `id` を M とする。
+3. `GET https://www.googleapis.com/calendar/v3/calendars/CAL/events/M/instances?maxResults=3` → 2 件目の `id` を I・`etag` を E1、3 件目の `id` を J・`etag` を F1 とする。
+4. 配偶者の編集の代わり：`PATCH .../calendars/CAL/events/I?sendUpdates=none`、body `{"description":"配偶者の編集"}`（If-Match なし）→ `etag` を E2 とする。
+5. ★1：`DELETE .../calendars/CAL/events/I?sendUpdates=none`、header `If-Match: E1` → **412 か**。
+6. `GET .../calendars/CAL/events/J` → `etag` を F2 とする。
+7. ★2（対照）：`DELETE .../calendars/CAL/events/J?sendUpdates=none`、header `If-Match: F2` → **204 か**。
+8. ★3：**E2 は E1 と違ったか**。論点 13：**F2 は F1 と違ったか**。
+9. 後片付け：`DELETE https://www.googleapis.com/calendar/v3/calendars/CAL`、Playground の「Revoke token」。
+
+読み方：★1 が 412・★2 が 204 なら論点 3 は成り立つ。★1 が 412 以外なら merge せぬ（`rolling` の取り消しの安全が崩れる）。★2 が 204 でなければ道具か手順の誤りゆえ、結果を使わぬ。論点 13 の結果は `google-series-stop.md` の表に書く。
+
 ## 事実と未確認（2026-12-03、12-05 に追記）
 
 | 項目 | 状態 | 根拠 |
@@ -66,9 +97,13 @@ Draft #279（Google 専用カレンダーの双方向同期）を本番へ入れ
      - 残る限界：移行の瞬間に専用カレンダーを作っておる最中だった共有は、作った記録（`attempted`）が移行で立つゆえ legacy として結ばれぬ。0 の 5 で、その件数が 0 であることを先に確かめる。
 4. **PR の本文**：#279 の本文を、今の内容（`rolling`、NO_GO の理由、この手順）に合わせて本人が直す。agent は `gh pr edit` を許されておらぬ。
 5. **旧共有からの一回の再開（試験用の環境だけ）**：本番の家族の共有設定は変えぬ。本番ではない Supabase と、試験用の Google アカウントで行う。
-   1. main（`87b470d7`）のコードと DB で、試験用アカウントを連携し「共有を開始」を押す（#278 の一方向の共有）。題を「[irori検証]」で始めた単発 1 件と、繰り返し 1 本（2 回以上）を作る。専用カレンダーに単発の写しが出ることと、各写しの予定の URL を控える。
-   2. #279 の migration 4 本を入れる（`db push` と同じ順）。コードは #278 のまま、[irori検証] の繰り返しをもう 1 本作る（DB を先に入れた間の再現）。
-   3. #279 のコードにする。設定の Google の欄が「同期停止中」で、「共有を開始」が出ること。Google の写しが消えておらぬこと。
+   - 用意（どれも本番のものを使わぬ）
+     - 手元の隔離した DB：README の「手元での最短手順」（`supabase start`、`.env.local`、`pnpm dev` で http://127.0.0.1:3000）。
+     - 試験用の OAuth client：試験用の Google Cloud project で作る。状態は「テスト」のままでよい（この確認は 7 日の中で終わる）。試験用アカウントだけをテストユーザーに入れ、redirect の URI は `http://127.0.0.1:3000/api/google/oauth/callback`。その id と secret は手元の `.env.local` にだけ入れる。
+     - 手元の DB を本番の写しにせぬ。架空の世帯・架空の予定だけを使う。
+   1. main（`87b470d7`）のコードと DB で、試験用アカウントを連携し「共有を開始」を押す（#278 の一方向の共有）。手元の DB は、main を取り出した clone で `supabase start` すると #278 の schema になる。題を「[irori検証]」で始めた単発 1 件と、繰り返し 1 本（2 回以上）を作る。専用カレンダーに単発の写しが出ることと、各写しの予定の URL を控える。
+   2. #279 の migration 4 本を入れる：#279 の branch を取り出した別の clone（または worktree）で、手元の DB に `supabase migration up`。同じ project_id ゆえ同じ DB に、版の順に当たる。`db reset` は使わぬ（#278 の時の状態が消える）。アプリは main の clone の `pnpm dev` のまま、[irori検証] の繰り返しをもう 1 本作る（DB を先に入れた間の再現）。
+   3. #279 のコードにする（main の clone の `pnpm dev` を止め、#279 の clone で `pnpm dev`。`.env.local` は同じものを使う）。設定の Google の欄が「同期停止中」で、「共有を開始」が出ること。Google の写しが消えておらぬこと。
    4. 「共有を開始」を 1 回だけ押し、同期を待つ。
       - 新しい専用カレンダーが作られぬこと（同じ「irori 家族の予定」のまま）。
       - 控えた写しの URL が変わらぬこと（同じ ID で照合）。
@@ -79,10 +114,12 @@ Draft #279（Google 専用カレンダーの双方向同期）を本番へ入れ
 
 ## 2. 入れる順番：DB が先、コードが後
 
-- **コードを先に出してはならぬ理由**
-  - #279 のコードは `google_calendar_exports.bidirectional` と `worker_nonce` を読む。さらに `google_calendar_provisioning` を使う。
-  - DB より先に出ると、設定の Google の欄が error で止まる。
-  - 双方向の機能そのものは `google_managed_sync_ready()` で閉じたまま（fail closed）。
+- **コードを先に出してはならぬ理由**（DB を入れずに「既定 OFF」で先に merge する案も、2026-12-05 にコードで確かめて退けた）
+  - 予定の「すべての回を削除」が、全ての利用者で使えなくなる。#279 の画面は `calendar_series_revision` で読んだ版を `delete_managed_calendar_series` に渡す。どちらも #278 の DB に無いゆえ、版が読めず「読み直してください」で止まる（`src/app/(main)/calendar/actions.ts` の `readCalendarSeriesRevision`・`deleteCalendarEventSeries`）。
+  - #278 の一方向の共有は更新されなくなる。#279 の書き出しは `bidirectional` と `worker_nonce` の列を読み、無ければ失敗する。取り込みはそれを握って続く（`src/lib/google/sync.ts` の `syncExistingGoogleExport` の catch）。
+  - 設定の Google の欄は 503 で閉じる（`google_managed_sync_ready()` が無い。fail closed）。
+  - 安全にするには、版の RPC が無い時に #278 の無条件の一括削除へ戻す道が要る。それは家族の編集を守る門の代わりに全削除の道を置くことになり、誤って戻った時に家族の編集を消しうるゆえ、足さぬ。
+  - ゆえに段階は「DB だけを先に入れる」で作る。その状態は #278 のコードのまま動くことを、CI の job `google-279-forward-compat` が確かめる（下の 1-3）。merge の後も、双方向は各人が「共有を開始」を押すまで動かぬ。
 - **main への merge で本番へ自動で出る**（Vercel の Git 連携）。
   - ゆえに、DB に入れるのは merge の前じゃ。
   - #279 の branch は `vercel.json` で preview も止めてある。
