@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 
 /**
  * 初見の人が最初に読む文書の、repository の中を指すリンクが切れておらぬか。
+ * Markdown の `](…)` に加え、HTML の `src="…"`・`href="…"`（README の画面写真は幅を決めるため `<img>` で書く）も照らす。
  * 外の URL は確かめぬ（CI から外の網へ出ぬ）。見出しへの `#…` は、同じ file か指す先の Markdown の
  * 見出しから GitHub と同じ規則で作った slug と照らす。
  */
@@ -18,6 +19,7 @@ const DOCS = [
   "docs/operations.md",
   "docs/operations.en.md",
   "docs/oss/demo-feasibility.md",
+  "docs/images/readme/README.md",
   ".github/PULL_REQUEST_TEMPLATE.md",
 ]
 
@@ -46,8 +48,11 @@ function headingSlugs(file: string): Set<string> {
 function relativeLinks(file: string): string[] {
   const text = readFileSync(file, "utf8").replace(/```[\s\S]*?```/g, "")
   const links: string[] = []
-  for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) {
-    const target = match[1]
+  const targets = [
+    ...[...text.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]),
+    ...[...text.matchAll(/\s(?:src|href)="([^"]+)"/g)].map((match) => match[1]),
+  ]
+  for (const target of targets) {
     if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue // http(s):・mailto: 等
     links.push(target)
   }

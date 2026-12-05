@@ -1,17 +1,39 @@
 # Uchi no Log (irori)
 
-A home-management PWA that keeps a couple's baby log, family calendar and chores (garbage days, cleaning, dinner) in one place. "irori" is the code name of the repository; "うちのログ" (Uchi no Log) is the app's name. The UI is in Japanese.
+A home-management PWA that keeps a couple's baby log, family calendar and chores (garbage days, cleaning, dinner) in one place.
 
-日本語: [README.md](./README.md)
+**[Open the live demo](https://syouya0618.github.io/irori/)** (no sign-in, fictional data; the UI is in Japanese)　日本語: [README.md](./README.md)
+
+<p align="center">
+  <img src="./docs/images/readme/demo-baby.webp" width="300" alt="The baby screen of the live demo (Japanese UI): time since the last feed, the next feed estimate, left and right feeding-timer buttons, and one-tap logging for formula, pumped milk, solids and diapers. The family and records are fictional">
+</p>
+
+> "irori" is the code name of the repository; "うちのログ" (Uchi no Log) is the app's name. The UI is in Japanese.
+
+## Start here
+
+1. **Try it**: open the [live demo](https://syouya0618.github.io/irori/) in a browser. Nothing to sign in to or install.
+2. **Use it for your family**: run it yourself on Supabase (self-hosting). Start with "[Quick start (local)](#quick-start-local)" below, then follow [docs/operations.en.md](./docs/operations.en.md) for deployment, approvals and backups.
+3. **Add what you need**: Google Calendar, notifications and AI assistance are optional; everything works without them (see "What you need").
 
 ## Demo
 
-You can run an **interactive demo** locally. Public hosting on GitHub Pages is being prepared: CI deploys what is on main after the checks below pass. The public URL will be added here once it has been confirmed to open.
+The **interactive demo** is live at [https://syouya0618.github.io/irori/](https://syouya0618.github.io/irori/). CI deploys what is on main to GitHub Pages after the checks below pass. You can also run the same demo locally. **The demo's screens are in Japanese.**
 
-- **Flows**: the feeding timer, one-tap cleaning and the calendar. Meals-to-shopping is not in the demo yet.
+<p align="center">
+  <img src="./docs/images/readme/demo-feeding-timer.webp" width="240" align="top" alt="Feeding timer (Japanese UI): started on the left, left once for 6:12, right feeding now at 4:34, 10:47 in total, with a stop-and-save button">
+  <img src="./docs/images/readme/demo-cleaning.webp" width="240" align="top" alt="Cleaning card (Japanese UI): the bath drain tile was tapped and shows as recorded, with a done message and an undo button">
+  <img src="./docs/images/readme/demo-calendar.webp" width="240" align="top" alt="Calendar (Japanese UI): the month of December 2026, with today's events, a walk in the park that was just added and a shopping trip for two">
+</p>
+
+- **Flows** (in the order of the screenshots)
+  - **Feeding timer**: tap the side to switch; stopping saves one feed with the count and time of each side.
+  - **One-tap cleaning**: one tap records a finished chore, and a mistap can be undone on the spot.
+  - **Calendar**: see the family's month, add events and edit them.
+- **Not in the demo**: realtime updates from other family devices, Google Calendar, notifications, export, changing settings, and meals-to-shopping. Those are in the app you run yourself (self-hosting).
 - **Data**: the family and all records are fictional. There is no sign-in. The demo talks to no outside server or service; it only loads the static files it is served from. What you press stays in your browser, and "リセット" (reset) restores the initial data.
-- **How it works**: the demo renders the real screen components. Only the save functions are swapped for in-browser fakes. Design notes: [docs/oss/demo-feasibility.md](./docs/oss/demo-feasibility.md) (in Japanese).
-- **Run it**: no Supabase or Docker needed. Open `http://127.0.0.1:3100/`.
+- **How it works**: the demo renders the real screen components. Only the save functions are swapped for in-browser fakes. Design notes: [docs/oss/demo-feasibility.md](./docs/oss/demo-feasibility.md) (in Japanese). How the screenshots were taken: [docs/images/readme/README.md](./docs/images/readme/README.md) (in Japanese).
+- **Run it locally**: no Supabase or Docker needed. Open `http://127.0.0.1:3100/`.
 
   ```bash
   corepack enable && pnpm install
@@ -82,7 +104,7 @@ You can run an **interactive demo** locally. Public hosting on GitHub Pages is b
 
 | Use | What you need | Where to start |
 |---|---|---|
-| Demo (no database, no sign-in) | Node.js and pnpm only | "Demo" above. Fictional data only; it talks to no outside server |
+| Demo (no database, no sign-in) | A browser (to run it locally: Node.js and pnpm) | the [live demo](https://syouya0618.github.io/irori/) and "Demo" above. Fictional data only; it talks to no outside server |
 | Self-hosting (for your own family) | Supabase; locally, Docker and the Supabase CLI | "Quick start (local)" below and [docs/operations.en.md](./docs/operations.en.md) |
 | Google Calendar integration (optional) | Self-hosting plus your own Google Cloud OAuth client | the Google section of `env.example` and [docs/operations.en.md](./docs/operations.en.md). Without it, events live in irori only. Whether Google accepts the local redirect (`http://127.0.0.1:3000`) is unverified; this guide performs no OAuth |
 
