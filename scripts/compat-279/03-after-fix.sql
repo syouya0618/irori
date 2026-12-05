@@ -118,5 +118,13 @@ SELECT compat_279.expect(google_managed_exchange('compat-a-278-calendar',(SELECT
   'irori43000000000040008000000000000041','present',(SELECT irori_private.google_event_doc(e) FROM calendar_events e WHERE id='43000000-0000-4000-8000-000000000041'),
   'etag-of-the-278-copy','43000000-0000-4000-8000-000000000041')->>'action'='none',
   'resume: its #278 copy is adopted under the same ID, nothing is written and nothing is duplicated');
+-- A's single event shared before the migration: its #278 copy (kept current by the one-way export) is adopted as is.
+SELECT compat_279.expect(google_managed_exchange('compat-a-278-calendar',(SELECT lease_until FROM google_calendar_exports WHERE connection_id='33000000-0000-4000-8000-000000000001'),
+  'irori43000000000040008000000000000001','present',(SELECT irori_private.google_event_doc(e) FROM calendar_events e WHERE id='43000000-0000-4000-8000-000000000001'),
+  'etag-of-the-278-copy-1','43000000-0000-4000-8000-000000000001')->>'action'='none',
+  'resume: a copy #278 shared before the migration is adopted under the same ID, nothing is written');
+SELECT compat_279.expect((SELECT NOT legacy_unverified AND common IS NOT NULL AND NOT pending FROM google_managed_events
+   WHERE calendar_id='compat-a-278-calendar' AND remote_id='irori43000000000040008000000000000001'),
+  'resume: that copy is now verified with a common version, so later edits merge three ways');
 SELECT compat_279.expect(NOT EXISTS(SELECT 1 FROM google_managed_events WHERE calendar_id='compat-a-278-calendar' AND is_master),
   'resume: A''s #278 calendar still has no series master');

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database } from "@/lib/types/database"
 import { exportDescription } from "@/lib/domain/google-calendar-export"
 import { fetchWithTimeout } from "@/lib/google/fetch-with-timeout"
-import { manageGoogleExport } from "../export-sync"
+import { getGoogleExportStatus, manageGoogleExport } from "../export-sync"
 
 /**
  * Turning on two-way sharing for a calendar irori did not create in that flow.
@@ -129,6 +129,25 @@ describe("turning on two-way sharing for a calendar #278 may have filled", () =>
     expect(status.enabled).toBe(true)
     expect(calls).toContain("POST /calendar/v3/calendars")
     expect(state.bound).toEqual([expect.objectContaining({ calendar_id: "fresh-calendar", legacy: false })])
+  })
+
+  it("resumes a #278 share bound by the migration in one press: stopped until then, same calendar, nothing created or rebound", async () => {
+    const calls = google()
+    const { db, state } = fakeDb({ exportCalendar: "migrated-278", attempted: true })
+    // What 20261126110001 leaves for a #278 export: the export still on and one way, its calendar bound as legacy.
+    state.exportRow.enabled = true
+    state.managed = { calendar_id: "migrated-278", household_id: OWNER.householdId, user_id: OWNER.userId, google_account_id: "subject",
+      marker: OWNER.connectionId, legacy: true, sync_token: null, page_token: null, window_start: null, window_end: null, scanned_on: null }
+    const before = await getGoogleExportStatus(db, OWNER)
+    expect(before).toMatchObject({ enabled: false, configured: true, permission: true, provisioning: false })
+    expect(calls).toEqual([])
+
+    const after = await manageGoogleExport(db, OWNER, "enable")
+    expect(after.enabled).toBe(true)
+    expect(state.exportRow).toMatchObject({ calendar_id: "migrated-278", enabled: true, bidirectional: true })
+    expect(state.bound).toEqual([])
+    // Only the identity of the existing calendar is read; no calendar is created and no event is written here.
+    expect(calls).toEqual(["GET /calendar/v3/calendars/migrated-278"])
   })
 
   it("keeps a calendar irori recorded creating as fresh, even when an earlier pass stopped before binding it", async () => {
