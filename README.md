@@ -1,21 +1,41 @@
 # うちのログ（irori）
 
-夫婦の育児記録・予定・家事（ごみ・掃除・ごはん）をひとつにまとめる家庭運営 PWA。
+夫婦の育児記録・予定・家事（ごみ・掃除・ごはん）を、ひとつにまとめる家庭運営の PWA です。
+
+**[公開デモを開く](https://syouya0618.github.io/irori/)**（ログイン不要・架空のデータ）　English: [README.en.md](./README.en.md)
+
+<p align="center">
+  <img src="./docs/images/readme/demo-baby.webp" width="300" alt="公開デモの育児の画面。最後の授乳からの経過と次の授乳の目安、左右の授乳タイマーの釦、ミルク・搾乳・離乳食・おむつのワンタップの記録が並ぶ。家族も記録も架空">
+</p>
 
 > 「irori」はリポジトリ／プロジェクトのコードネーム、「うちのログ」はアプリ名です。
 
-English: [README.en.md](./README.en.md)
-
 ## はじめての方へ
+
+### 使い方の流れ
+
+1. **触ってみる**：[公開デモ](https://syouya0618.github.io/irori/) をブラウザで開くだけです。ログインも導入も要りません。
+2. **自分の家族で使う**：Supabase を用意して、自分で動かします（セルフホスト）。下の「[手元での最短手順（セルフホスト）](#手元での最短手順セルフホスト)」から始め、配備・承認・バックアップは [運用の手順](./docs/operations.md) に従います。
+3. **必要なら足す**：Google カレンダー連携・通知・AI の補助は任意です。無くても動きます（下の「必要なもの」）。
 
 ### デモ
 
-**操作できるデモ**を、手元で動かせます。公開は GitHub Pages で準備中です（main に入った版を、CI が下の試験を通した後に配ります）。公開の URL は、実際に開けることを確かめてからここに載せます。
+**操作できるデモ**を、[https://syouya0618.github.io/irori/](https://syouya0618.github.io/irori/) で公開しています（main に入った版を、CI が下の試験を通した後に GitHub Pages へ配ります）。同じものを手元でも動かせます。
 
-- **触れる流れ**：授乳タイマー、掃除のワンタップ、予定。献立から買い物の流れは準備中です。
+<p align="center">
+  <img src="./docs/images/readme/demo-feeding-timer.webp" width="240" align="top" alt="授乳タイマーの画面。左から始めて左1回6分12秒、右で吸わせ中4分34秒、合計10分47秒。停止して記録の釦がある">
+  <img src="./docs/images/readme/demo-cleaning.webp" width="240" align="top" alt="掃除を記録の札。お風呂の排水口を押して記録済みになり、完了にしましたの知らせと取り消すの釦が出ている">
+  <img src="./docs/images/readme/demo-calendar.webp" width="240" align="top" alt="予定の月の画面。2026年12月の月表示と、今日の予定として追加した公園へ散歩と、ふたりで買い出しが並ぶ">
+</p>
+
+- **触れる流れ**（写真の順）
+  - **授乳タイマー**：吸わせる側を押して切り替え、停めると左右の回数と時間が 1 回の授乳として残ります。
+  - **掃除のワンタップ**：終わった掃除を 1 回押すだけで記録します。押し間違いは、その場で取り消せます。
+  - **予定**：家族の予定を月で見て、足して、直せます。
+- **デモに無いもの**：家族の別の端末との即時の反映、Google カレンダー連携、通知、書き出し、設定の変更、献立から買い物の流れ。これらは、自分で動かす本体（セルフホスト）で使えます。
 - **データ**：家族も記録も全て架空です。ログインはありません。外の server や service とは通信せず、配っている静的なファイルだけを読みます。押した内容はブラウザの中にだけ残り、「リセット」で最初の状態に戻せます。
-- **作り**：本物の画面の component をそのまま描きます。保存の処理だけを、ブラウザの中の偽物に差し替えています（[設計メモ](./docs/oss/demo-feasibility.md)）。
-- **起動**：Supabase も Docker も要りません。`http://127.0.0.1:3100/` を開きます。
+- **作り**：本物の画面の component をそのまま描きます。保存の処理だけを、ブラウザの中の偽物に差し替えています（[設計メモ](./docs/oss/demo-feasibility.md)）。写真の撮り方は [docs/images/readme/README.md](./docs/images/readme/README.md) に残しています。
+- **手元で動かす**：Supabase も Docker も要りません。`http://127.0.0.1:3100/` を開きます。
 
   ```bash
   corepack enable && pnpm install
@@ -66,7 +86,7 @@ English: [README.en.md](./README.en.md)
 
 | 使い方 | 要るもの | 入口 |
 |---|---|---|
-| デモ（DB もログインも不要） | Node.js と pnpm だけ | 上の「デモ」。架空のデータだけで、外の server と通信しません |
+| デモ（DB もログインも不要） | ブラウザだけ（手元で動かすなら Node.js と pnpm） | [公開デモ](https://syouya0618.github.io/irori/) と上の「デモ」。架空のデータだけで、外の server と通信しません |
 | セルフホスト（自分の家族で使う） | Supabase。手元では Docker と Supabase CLI | 下の「手元での最短手順」と、[運用の手順](./docs/operations.md) |
 | Google カレンダー連携（任意） | セルフホストに加えて、自分の Google Cloud の OAuth client | `env.example` の Google の欄と、[運用の手順](./docs/operations.md)。無くても予定は irori の中だけで動きます。手元（`http://127.0.0.1:3000`）の戻り先を Google が受け付けるかは未検証です（この手順では OAuth を行っていません） |
 
