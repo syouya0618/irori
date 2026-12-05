@@ -51,6 +51,54 @@ jobs:
       - name: Pinned image refuses EXECUTE with 42501 and stays up
         run: ./scripts/test-db-execute-denial.sh --image "supabase/postgres@${IRORI_DB_IMAGE_DIGEST}" --expect clean
 
+  google-279-forward-compat:
+    # #279 は DB を先に入れ（supabase db push）、merge で code が出る。その間と、code を戻した後
+    # （DB は戻さぬ）は、#278 のアプリ・一方向の書き出し・取り込みが #279 の schema の下で動く。
+    # 使い捨ての local DB で、#279 の migration を退けて #278 の schema で起こし、架空の #278 時代の
+    # 状態を入れ、migration を db push と同じ順に適用して、#278 の DB 操作を同じロールで再生する
+    # （scripts/test-google-279-forward-compat.sh）。本番・実 OAuth・実データには触れぬ。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: supabase/setup-cli@v1
+        with:
+          # e2e と同じ版（理由は e2e job の注記）。
+          version: 2.101.0
+
+      - name: Use official Docker Hub images
+        run: echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=docker.io" >> "$GITHUB_ENV"
+
+      - name: Pin the local database image to a supautils-fixed build
+        run: |
+          docker pull "supabase/postgres@${IRORI_DB_IMAGE_DIGEST}"
+          docker tag "supabase/postgres@${IRORI_DB_IMAGE_DIGEST}" "supabase/postgres:${IRORI_DB_IMAGE_TAG}"
+          mkdir -p supabase/.temp
+          printf '%s\n' "${IRORI_DB_IMAGE_TAG}" > supabase/.temp/postgres-version
+
+      - name: Hold back the #279 migrations (start at the #278 schema)
+        run: |
+          mkdir -p "$RUNNER_TEMP/held-279"
+          for version in 20261126110001 20261202100001 20261204100001 20261205100001; do
+            mv supabase/migrations/${version}_*.sql "$RUNNER_TEMP/held-279/"
+          done
+          ls "$RUNNER_TEMP/held-279"
+
+      - name: Start Supabase local stack at the #278 schema
+        run: supabase start -x studio,imgproxy,edge-runtime,vector,analytics
+
+      - name: Replay the #278 app, export and import on the #279 schema
+        run: ./scripts/test-google-279-forward-compat.sh "$RUNNER_TEMP/held-279"
+
+      - name: Assert the isolated database never crashed
+        run: |
+          logs="$(docker logs supabase_db_irori 2>&1)"
+          if printf '%s\n' "$logs" | grep -E 'terminated by signal'; then
+            echo "the isolated database had a backend crash during this job" >&2
+            exit 1
+          fi
+
   e2e:
     # ubuntu-latest が 26.04 へ進み、Playwright WebKit 2311 が libicudata.so.74 不足で起動できなかった（2026-11-13 main）。
     # ブラウザ・Supabase・pgTAP を同じ検証済みOSに固定する。
