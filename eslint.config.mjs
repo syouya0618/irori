@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 操作できるデモ（demo/ は別の Next の project）の build と export の生成物
+    "demo/.next/**",
+    "demo/out/**",
+    "demo/next-env.d.ts",
     // ローカル専用ディレクトリ。flutter/build/web/main.dart.js (数MBの生成JS) を
     // lint すると Node が heap OOM でクラッシュするため除外する (CI には存在しない)。
     "flutter/**",
@@ -52,7 +56,8 @@ const eslintConfig = defineConfig([
   {
     // e2e/ は Playwright テストコード。fixture の第2引数 `use` を React の
     // `use` フックと誤検知する react-hooks/rules-of-hooks を無効化する。
-    files: ["e2e/**/*.ts", "playwright.config.ts"],
+    // e2e-demo/ は操作できるデモの Playwright（同じ理由）。
+    files: ["e2e/**/*.ts", "playwright.config.ts", "e2e-demo/**/*.ts", "playwright.demo.config.ts"],
     rules: {
       "react-hooks/rules-of-hooks": "off",
     },

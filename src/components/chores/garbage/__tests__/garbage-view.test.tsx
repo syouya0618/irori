@@ -216,7 +216,20 @@ describe("GarbageView: 既存予定の候補を手動で分類する", () => {
   })
 })
 
-describe("GarbageView: 既存予定の候補をまとめて分類する", () => {
+// この describe の試験は、1 件ずつの送信と応答を順に待つ `waitFor`（各 5 秒まで）を 1 本の中で最大 3 回重ねる。
+// 試験 1 本の上限は、その合計（5 秒×3 と findBy の 1 秒×4 ≒ 19 秒）より長くしておく。
+describe("GarbageView: 既存予定の候補をまとめて分類する", { timeout: 20_000 }, () => {
+  /**
+   * 保存の最中は押せぬボタン（`disabled={saving}`）を、押せるようになってから押す。全体を流した負荷の高い時、
+   * ボタンが見えてもまだ前の保存が終わっておらず disabled のことがある。そこへ `fireEvent.click` を送ると
+   * 黙って無視され、次の `waitFor` が 5 秒で切れた（2026-12-04、全体を 10 回流して 2 回。断言は
+   * `['saved','unknown','stopped']` のまま）。利用者も押せぬ間は押せぬ — 試験もそれに合わせる。
+   */
+  async function clickWhenEnabled(name: string) {
+    const button = await screen.findByRole("button", { name })
+    await waitFor(() => expect(button).toBeEnabled(), { timeout: 5_000 })
+    fireEvent.click(button)
+  }
   const B1 = "b9000000-0000-4000-8000-0000000000b1"
   const B2 = "b9000000-0000-4000-8000-0000000000b2"
   const B3 = "b9000000-0000-4000-8000-0000000000b3"
@@ -297,14 +310,14 @@ describe("GarbageView: 既存予定の候補をまとめて分類する", () => 
 
     // 結果不明の件は端末の控えから「同じ操作で確認」で同じ内容を送り直す（先の送信は届いておった = replayed）
     submit.mockResolvedValueOnce({ status: "replayed", purposeLoad: { status: "ok", rows: [] } })
-    fireEvent.click(await screen.findByRole("button", { name: "同じ操作で確認" }))
+    await clickWhenEnabled("同じ操作で確認")
     await waitFor(() => expect(statuses()).toEqual(["saved", "unchanged", "stopped"]), { timeout: 5_000 })
     expect(submit).toHaveBeenCalledTimes(3)
     expect(submit.mock.calls[2][0]).toEqual(submit.mock.calls[1][0])
 
     // 送っていない件だけを続けて送る（結果の出た件は送り直さぬ）
     submit.mockResolvedValueOnce(saved)
-    fireEvent.click(await screen.findByRole("button", { name: "送っていない予定を続けて分類" }))
+    await clickWhenEnabled("送っていない予定を続けて分類")
     await waitFor(() => expect(summary).toHaveTextContent("3件すべてを、ごみの日として保存しました。"), { timeout: 5_000 })
     expect(submit).toHaveBeenCalledTimes(4)
     expect(submit.mock.calls[3][0]).toMatchObject({ eventId: B3, scope: "event", garbageKind: "粗大ごみ", reminder: "keep" })

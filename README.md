@@ -4,6 +4,115 @@
 
 > 「irori」はリポジトリ／プロジェクトのコードネーム、「うちのログ」はアプリ名です。
 
+English: [README.en.md](./README.en.md)
+
+## はじめての方へ
+
+### デモ
+
+**操作できるデモ**を、手元で動かせます。公開は GitHub Pages で準備中です（main に入った版を、CI が下の試験を通した後に配ります）。公開の URL は、実際に開けることを確かめてからここに載せます。
+
+- **触れる流れ**：授乳タイマー、掃除のワンタップ、予定。献立から買い物の流れは準備中です。
+- **データ**：家族も記録も全て架空です。ログインはありません。外の server や service とは通信せず、配っている静的なファイルだけを読みます。押した内容はブラウザの中にだけ残り、「リセット」で最初の状態に戻せます。
+- **作り**：本物の画面の component をそのまま描きます。保存の処理だけを、ブラウザの中の偽物に差し替えています（[設計メモ](./docs/oss/demo-feasibility.md)）。
+- **起動**：Supabase も Docker も要りません。`http://127.0.0.1:3100/` を開きます。
+
+  ```bash
+  corepack enable && pnpm install
+  pnpm demo:build    # demo/out に静的な HTML を作り、本物の server へつながるものが混ざっておらぬかを確かめる
+  pnpm demo:serve    # http://127.0.0.1:3100/
+  ```
+
+- **公開と同じ置き場所で試す**：`DEMO_BASE_PATH=/irori pnpm demo:build` の後に `DEMO_BASE_PATH=/irori pnpm demo:serve` で `http://127.0.0.1:3100/irori/` を開きます。CI はこの形で build し、操作の e2e を流します。
+- 運用者が自分の家族のために動かしている本番の配備は、デモではありません。公開もしていません。
+
+### 対象と対象外
+
+- **対象**
+  - 自分の家族のために、育児の記録・予定・家事を一つの PWA にまとめたい人。
+  - Next.js と Supabase を自分で用意して動かせる人（セルフホスト）。
+- **対象外**
+  - 多くの世帯に提供する SaaS としての運用。利用者の承認は、運用者の手作業です。
+  - 医療の判断。
+  - アレルギーの判定の保証。
+  - 家事の貢献度の順位。
+  - 一般の AI チャット。
+
+### 必要なもの（必須と任意）
+
+| 区分 | もの | 用途 | 無い時 |
+|---|---|---|---|
+| 必須 | Node.js 24（`.nvmrc`）と pnpm 10（`corepack enable`） | build と開発 | — |
+| 必須 | Supabase（Auth・Database・Realtime） | ログイン、全てのデータ、家族の間の即時の反映 | 動きません |
+| 手元で必須 | Docker と Supabase CLI | `supabase start` で手元に隔離した DB を立てる | Supabase の project を別に用意する |
+| 任意 | Vercel などの Next.js の配備先 | 家族の端末から使う | 手元でだけ動きます |
+| 任意 | Google OAuth（`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`） | Google カレンダーの読み取りの同期と、専用カレンダーへの一方向の共有 | 予定は irori の中だけで動きます |
+| 任意 | Web Push の鍵（`NEXT_PUBLIC_VAPID_PUBLIC_KEY` ほか）と cron の秘密（`CRON_SECRET` / `NOTIFY_CRON_SECRET`） | 予定のリマインダー、毎朝のまとめ | 通知は送られません |
+| 任意（既定 OFF） | Cloudflare Workers AI（`NEWS_AI_*` / `MEAL_AI_*`） | 地域ニュースの語の抽出、献立の希望の読み取り | 規則だけで全機能が動きます |
+
+### 費用（無料で使える条件と、使うほど増えるもの）
+
+- **前提**：Supabase と Vercel の無料枠の範囲で、一つの家族が使う規模を想定して作っています。
+- **注意**：各社の料金と制限は変わります。使う前に、公式の料金表を確かめてください。この README は、料金を保証しません。
+  - Supabase の無料の project は、使われぬ期間が続くと一時停止されることがあります。
+  - Vercel の Hobby は、個人で非商用に使う前提です。
+- **使うほど増えるもの**
+  - DB の容量と転送量（記録・予定・日記が増えるほど）
+  - cron の実行回数（通知・Google 同期）
+  - AI の呼び出し（既定 OFF。有効にした場合だけ）
+- **呼ばぬ経路**：有料の AI API には繋ぎません。
+
+### 三つの使い方
+
+| 使い方 | 要るもの | 入口 |
+|---|---|---|
+| デモ（DB もログインも不要） | Node.js と pnpm だけ | 上の「デモ」。架空のデータだけで、外の server と通信しません |
+| セルフホスト（自分の家族で使う） | Supabase。手元では Docker と Supabase CLI | 下の「手元での最短手順」と、[運用の手順](./docs/operations.md) |
+| Google カレンダー連携（任意） | セルフホストに加えて、自分の Google Cloud の OAuth client | `env.example` の Google の欄と、[運用の手順](./docs/operations.md)。無くても予定は irori の中だけで動きます。手元（`http://127.0.0.1:3000`）の戻り先を Google が受け付けるかは未検証です（この手順では OAuth を行っていません） |
+
+### 手元での最短手順（セルフホスト）
+
+手元だけの、隔離した DB で動かします。値は全て例です。本番の値・本物の家族の情報は使わないでください。
+
+**前提**（版は CI と同じにそろえます）
+
+- Node.js 24（`.nvmrc`）と pnpm 10.33.2（`package.json` の `packageManager`。`corepack enable` で入ります）
+- Docker（Docker Desktop・OrbStack など）と Supabase CLI 2.101.0（`.github/workflows/e2e.yml` と同じ版）
+- 空いておる port：3000（アプリ）と、54321〜54324・54327・54329（手元の Supabase。`supabase/config.toml`）
+
+**手順**
+
+```bash
+corepack enable && pnpm install --frozen-lockfile
+mkdir -p supabase/.temp && printf '17.6.1.156\n' > supabase/.temp/postgres-version   # DB の image を CI と同じ版に固定（下の「セットアップ」の注記）
+supabase start                        # Docker が必要。migration が手元の DB に当たる（家族のデータは入りません）
+supabase status                       # API URL・anon key・service_role key を表示（手元だけの値）
+cp env.example .env.local
+pnpm dev                              # 開くのは http://127.0.0.1:3000
+```
+
+`.env.local` の必須の 4 つ（鍵は `supabase status` の表示を写します）:
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<supabase status の anon key>
+SUPABASE_SERVICE_ROLE_KEY=<supabase status の service_role key>
+NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000
+```
+
+- **開く URL は `http://127.0.0.1:3000` です（`localhost` ではありません）**：手元の Supabase の認証（GoTrue）は `site_url = "http://127.0.0.1:3000"`（`supabase/config.toml`）で、ログインのリンクの戻り先もこれに合わせます。`localhost` で開くと、リンクが別の origin へ戻り、ログインが完了しません。E2E も同じ URL を使います。
+- **最初のログイン**：`http://127.0.0.1:3000/login` でメールアドレス（例 `owner@example.test`）を送ります。メールは手元の Mailpit（`http://127.0.0.1:54324`）に届きます。リンクを開いてください。
+- **最初の運用者と承認**：ログインすると、承認待ちの画面（`/pending-approval`）になります。新しい DB には承認できる運用者がまだいません。最初の一人だけ、自分を運用者として登録して承認する SQL を、手元の DB に一度だけ流してください。
+  - SQL は、[承認の手順](./docs/runbooks/approvals.md) の「2.3 運用者の登録」にあります（確かめる → 登録 → 承認待ちの時だけ承認 → 確認）。
+  - 流す先は、手元の Studio（`http://127.0.0.1:54323` の SQL Editor）か、`psql postgresql://postgres:postgres@127.0.0.1:54322/postgres` です。どちらも手元だけの既定値です。
+- **最初の世帯**：読み直すと、世帯の作成（`/setup`）になります。世帯の名前（例「試しの家」）を入れて作ると、育児の画面が開きます。家族は、設定の招待リンクから加えます。
+- **動いておるかの確かめ**
+  - `supabase status` で、各サービスが動いておること。
+  - `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/login` が `200` を返すこと。
+  - Mailpit（`http://127.0.0.1:54324`）が開くこと。
+- **止める**：`supabase stop` で止めます（手元の DB のデータは残ります）。同じ repository の別の clone で `supabase start` しておる時は、project_id（`irori`）が同じため、同じ Docker の容器と volume を使います。
+- **以降の操作**：導入・更新・バックアップと復元・エクスポート・削除は [運用の手順](./docs/operations.md)、運用者と承認の権限は [承認の手順](./docs/runbooks/approvals.md)、費用は上の「費用」、セキュリティの報告は [セキュリティポリシー](./SECURITY.md) です。
+
 ## 現在地
 
 `main`（Next.js 版）は、育児ログ・予定・設定の主要機能を実装済みです。育児ログは授乳タイマーや週間サマリーまで含みます。起動時は育児ページ（`/baby`）が開き（設定で予定に変更可）、ボトムナビは 育児 / 予定 / 家事 / 設定 の 4 タブです（家事 `/chores` の下に ごみ・掃除・ごはん の入口を置きます）。
@@ -49,12 +158,7 @@
 
 詳細な手順とコントリビューション方法は [CONTRIBUTING.md](./CONTRIBUTING.md) を参照してください。
 
-```bash
-pnpm install
-cp env.example .env.local   # 値を記入する
-supabase start               # ローカルスタック（または supabase db push でリモートへ）
-pnpm dev                     # http://localhost:3000
-```
+手元で動かすまでは、上の「手元での最短手順」を見てください。開く URL は `http://127.0.0.1:3000` です。
 
 検証（CI `.github/workflows/ci.yml` と同じ順）:
 
@@ -95,7 +199,10 @@ pnpm e2e:env && pnpm e2e:build && pnpm e2e
 
 本プロジェクトは [MIT License](./LICENSE) の下で公開されています。
 
-同梱フォント Noto Sans JP（`fonts/`）は [SIL Open Font License 1.1](./fonts/OFL.txt) の下で配布されています。
+- 同梱フォント Noto Sans JP（`fonts/`。小児科用の PDF に埋め込みます）は [SIL Open Font License 1.1](./fonts/OFL.txt) の下で配布されています。
+- 画面の文字の Geist と Geist Mono は、build の時に `next/font/google` が Google Fonts から取り込み、アプリの origin から配ります（SIL Open Font License 1.1。repository には同梱していません）。
+- 第三者のデータ（成長の基準値・公的な資料に基づく案内・自治体の RSS）とその使い方は、[THIRD_PARTY_DATA.md](./THIRD_PARTY_DATA.md) を見てください。
+- 操作できるデモ（`demo/`）は、フォントも画像も配りません。デモが束ねる第三者のソフトウェアの著作権表示と license の全文は、デモの中の「使っているソフトウェアのライセンス」に載せます（build の時に、実際に束ねた package を数えて作ります。`scripts/demo/write-licenses.mjs`）。
 
 ## 関連ドキュメント
 

@@ -2,7 +2,7 @@ import { createRequire } from "node:module"
 import { readFileSync, mkdtempSync, rmSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
-import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import path from "node:path"
 const repo=fileURLToPath(new URL("..",import.meta.url))
 const require=createRequire(repo+"/package.json")
@@ -10,7 +10,16 @@ const ts=require("typescript")
 const {chromium,webkit}=require("@playwright/test")
 const hashModules=path.join(path.dirname(require.resolve("@noble/hashes/sha2.js")),"esm")
 const origin="http://127.0.0.1:55438"
-const previousSource=execFileSync("git",["show","83bc267336db6c2199f1ffa0c5c737c03809aaec:src/lib/domain/record-requests.ts"],{cwd:repo,encoding:"utf8"})
+// 暗号化前の bundle（この gate が「新しい暗号文を読まずに止める」ことを確かめる相手）は、
+// 83bc267336db6c2199f1ffa0c5c737c03809aaec の src/lib/domain/record-requests.ts じゃ。
+// その commit は #251 の branch にしか無く（main へは squash 54bee950 で入った）、branch が消えると
+// 新しい clone からは `git show` できぬ（2026-12-02 の E2E で実際に落ちた）。ゆえに同じ bytes を
+// fixture に置き、git の blob id で固定する。基準の中身は 1 byte も変えず、変われば止まる。
+const PREVIOUS_BLOB="601d27fa24a670d63eb5386a9fb74dc0815624c4"
+const previousBytes=readFileSync(path.join(repo,"scripts/fixtures/record-requests.83bc2673.ts.txt"))
+const previousBlob=createHash("sha1").update(Buffer.concat([Buffer.from("blob "+previousBytes.length+"\0"),previousBytes])).digest("hex")
+if(previousBlob!==PREVIOUS_BLOB)throw Error("pre-encryption baseline drifted: blob "+previousBlob+" is not "+PREVIOUS_BLOB)
+const previousSource=previousBytes.toString("utf8")
 const results=[]
 try{
 for(const [name,engine] of Object.entries({chromium,webkit})){

@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+# 既定は読むだけ。書く権限は、main への push で動く demo-pages の job だけが持つ
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -77,3 +81,110 @@ jobs:
         # 瞬間切替へ退行し、しかも grep transition-all は 0 件のままゆえ
         # 「直った」ように見える。
         run: ./scripts/check-transition-all.py --strict
+
+  demo:
+    # 操作できるデモ（demo/。架空のデータ・保存は browser の中だけ）を、本物の component を変えた
+    # PR と同じ PR で確かめる。DB も認証も起こさぬゆえ、E2E（e2e.yml）とは別の軽い job にする。
+    # - build: 差し替え（demo/next.config.ts の resolveAlias）が外れて本物の Server Action が混ざると、
+    #   static export が build を拒む。Supabase の client が混ざれば check-export.mjs が落とす
+    # - e2e: 授乳タイマー・掃除のワンタップ・予定・リセットを操作する。外への request・/api/ への
+    #   request・console の error が一つでも出れば落ちる（e2e-demo/fixtures.ts）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # 公開の置き場所（GitHub Pages の https://<owner>.github.io/irori/）と同じ前置きで build し、
+      # その下で配って操作する。前置きの外を指す参照・request は check-export.mjs と e2e が落とす
+      DEMO_BASE_PATH: /irori
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the demo under /irori and check the export
+        run: pnpm demo:build
+
+      - name: Cache Playwright browsers
+        # e2e.yml（chromium と webkit）とは別の key にする。同じ key だと、先に終わったこの job の
+        # chromium だけの cache が保存され、以後の E2E が毎回 webkit を取り直す
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-demo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-demo-${{ runner.os }}-
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium --with-deps
+
+      - name: Operate the demo under /irori
+        run: pnpm demo:e2e
+
+      - name: Upload demo Playwright artifacts
+        # 架空のデータだけの画面の trace と report。秘密も実データも持たぬ
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: demo-playwright-artifacts
+          path: |
+            playwright-report-demo/
+            test-results/
+          retention-days: 7
+
+      - name: Hand the checked demo to GitHub Pages
+        # main への push だけ。PR では作らぬ。上で確かめた demo/out そのものを渡す
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: demo/out
+
+  demo-pages:
+    # 操作できるデモを GitHub Pages（https://<owner>.github.io/irori/）へ出す。
+    # - main への push で、ci と demo が両方通った時だけ動く。PR では動かぬ（PR の token は読むだけ）
+    # - 書く権限は Pages の配備だけ（pages・id-token）。repository の中身にも本番（Vercel）にも書かぬ
+    # - Pages の設定（source を GitHub Actions に、github-pages environment を main だけに）は人が行う
+    # - 配った後、匿名で開いて、この commit の印・深い URL・無い画面の 404 を確かめる
+    #   （実際のデモが、この commit に入れ替わったことの検知）
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [ci, demo]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: demo-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Check the deployed demo anonymously
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          base="${PAGE_URL%/}/"
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            # 一度変数に受けてから照らす（curl | grep -q だと、grep が先に閉じた時の EPIPE が pipefail で偽の失敗になる）
+            html="$(curl -fsS "$base" 2>/dev/null || true)"
+            if grep -qF "name=\"irori-demo-commit\" content=\"${GITHUB_SHA}\"" <<<"$html"; then break; fi
+            if [ "$attempt" = 10 ]; then echo "the deployed demo does not carry ${GITHUB_SHA}" >&2; exit 1; fi
+            sleep 6
+          done
+          for path in baby/ calendar/ chores/cleaning/ chores/cleaning/status/ settings/; do
+            curl -fsS -o /dev/null "${base}${path}"
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' "${base}baby/sleep/")" = 404
