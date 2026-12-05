@@ -152,7 +152,7 @@
 |---|---|---|
 | 1 | **Apple Developer Program（$99/年 ≒ 13,000 円/年）に加入する意思があるか** | No なら iOS ウィジェットの**実機配布**は不可（TestFlight/App Group とも paid 前提の見込み。無料 ID での App Group 可否は §7-8 で 30 分検証してから確定 — F4 BLK-3）。「Android 端末のみウィジェット（0 円）」または全面見送り（→ CAL-4/5）に縮退。**G3.5 まで支払いは不要**なので「G3/G3.5 の結果を見てから決める」も正当な回答 |
 | 2 | **常用アプリを web PWA から Flutter へ移す意思があるか**（前回計画 §0 の (a)/(b)/(c) の確定） | (a) 維持なら路線 B 固定。(b)/(c) なら路線 A（昇格）が視野。**本ロードマップの推奨は「回答を G3/G4 まで保留したまま進める」を許す設計**だが、路線 A へは回答なしに進まない |
-| 3 | **bundle id / org 名**（例: `info.coprec.irori` 等） | P0 の `flutter create --org` に必要。後から変えると全ファイル書き換え（F1 §6） |
+| 3 | **bundle id / org 名**（例: `com.example.irori` 等） | P0 の `flutter create --org` に必要。後から変えると全ファイル書き換え（F1 §6） |
 | 4 | 夫婦どちらの端末が iPhone / Android か、**ウィジェットを最も欲しているのはどちらの端末か**。あわせて両端末の **OS バージョン確認（1 分）**: 手動更新ボタン（AppIntent）は iOS 17+ 限定、Android は Glance の minSdk フロアあり（F4 提案） | G3（Android 先行実証）の有効性が変わる。**iPhone 側の人が主需要なら G3 の代理実証性は落ちる → G3.5 を G3 と並行前倒しし、G3 単独合格で課金へ進まない**（F4 BLK-2）。OS フロア未達なら該当機能を設計から落とす |
 | 5 | Supabase 本番（irori-prod）の Allowed Redirect URLs へカスタム scheme を追加する操作の承認 | P1a で必要な本番 config 変更 |
 | 6 | TestFlight 90 日ごとの再アップロード運用（年 4 回 × 数十分）を引き受けるか | G4/G5 の前提。fastlane 自動化に追加投資するかも含む |

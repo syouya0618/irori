@@ -1,0 +1,7 @@
+/*
+ * 本物の画面と同じ CSS。`next build demo` は demo/ を起点に class を探すゆえ、そのままでは
+ * src/ の component の class（grid 等）が生成されず、本物の画面が崩れて描かれる。
+ * 探す範囲に src/ を足す。
+ */
+@import "../../src/app/globals.css";
+@source "../../src";

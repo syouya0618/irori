@@ -26,14 +26,18 @@
  *
  * ## 使い方
  *
- *   node scripts/verify-prod-server-timing.mjs [origin]
+ *   node scripts/verify-prod-server-timing.mjs <origin>
  *
- * origin 既定は本番エイリアス。終了コード 0 = 届いておる / 1 = 届いておらぬ。
- * 認証は不要（`/login` も `/` も proxy を通り、未認証でも auth の内訳が載る）。
+ * origin（例 `https://your-deployment.example`）は必ず渡す。特定の配備を既定にはせぬ
+ * （公開リポジトリに運用者の配備先を埋め込まぬため）。終了コード 0 = 届いておる / 1 = 届いておらぬ /
+ * 2 = 使い方の誤り。認証は不要（`/login` も `/` も proxy を通り、未認証でも auth の内訳が載る）。
  */
 
-const DEFAULT_ORIGIN = "https://irori-syouya0618s-projects.vercel.app"
-const origin = (process.argv[2] ?? DEFAULT_ORIGIN).replace(/\/$/, "")
+if (!process.argv[2]) {
+  console.error("usage: node scripts/verify-prod-server-timing.mjs <origin>  (e.g. https://your-deployment.example)")
+  process.exit(2)
+}
+const origin = process.argv[2].replace(/\/$/, "")
 
 /**
  * 撃つ経路。**性質の違うものを混ぜる**のが肝じゃ:

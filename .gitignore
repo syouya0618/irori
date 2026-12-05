@@ -15,11 +15,15 @@
 
 # playwright
 /playwright-report/
+/playwright-report-demo/
 /test-results/
 
 # next.js
 /.next/
 /out/
+# 操作できるデモ（demo/ は別の Next の project。build と export の生成物）
+/demo/.next/
+/demo/out/
 
 # production
 /build

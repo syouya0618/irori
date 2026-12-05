@@ -102,6 +102,27 @@ async function createAuthUser(email: string, password?: string): Promise<string>
 }
 
 /**
+ * 実 UI のサインアップ（初めての宛先へ magic link を送る）で GoTrue が作った利用者を、この worker の
+ * 合成の fixture として後始末（cleanupUser）の対象にする。宛先は呼び出し側の一意な `@example.test` に限る。
+ */
+export async function adoptSignedUpUser(email: string): Promise<string> {
+  if (!email.endsWith("@example.test")) throw new Error("adoptSignedUpUser accepts only synthetic @example.test addresses")
+  const admin = adminClient()
+  const perPage = 200
+  for (let page = 1; page <= 50; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage })
+    if (error) throw new Error(`listUsers failed: ${formatSupabaseError(error)}`)
+    const found = data.users.find((user) => user.email === email)
+    if (found) {
+      createdFixtureUsers.add(found.id)
+      return found.id
+    }
+    if (data.users.length < perPage) break
+  }
+  throw new Error(`signed-up user not found for ${email}`)
+}
+
+/**
  * 承認済みユーザーを作成する。
  * handle_new_user トリガが profiles を is_approved=false で作るため、
  * service_role で is_approved=true に更新する（承認フローのバイパス）。
