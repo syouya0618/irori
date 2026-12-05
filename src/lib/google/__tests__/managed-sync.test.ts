@@ -51,6 +51,32 @@ describe("managed sync worker",()=>{
     expect(api.mock.calls[3][1]).toMatchObject({method:"PATCH",headers:{"If-Match":"v1"}})
     expect(rpc.mock.calls[2][1]).toMatchObject({p_etag:"v2",p_doc:{title:"new"}})
   })
+  it("on 412 neither retries nor records the version as its own write, and the next pass hands the newer Google version to the exchange",async()=>{
+    // A spouse edited the event in Google after this pass read it. The write is a
+    // compare-and-swap on the version read, so Google refuses it (412).
+    const wire={id:"g",etag:"v1",summary:"old",start:{date:"2026-11-26"},end:{date:"2026-11-27"}}
+    const writes=(f: ReturnType<typeof fixture>)=>f.api.mock.calls.filter(call=>call[1]?.method && call[1].method!=="GET")
+    const exchanged=(f: ReturnType<typeof fixture>)=>f.rpc.mock.calls.filter(call=>call[0]==="google_managed_exchange").map(call=>[call[1].p_etag,call[1].p_doc?.title])
+    const first=fixture([{remote_id:"g",cancelled:false,queued_at:"q1"}])
+    first.api.mockResolvedValueOnce(Response.json({items:[],nextSyncToken:"s2"})).mockResolvedValueOnce(Response.json(wire))
+      .mockResolvedValueOnce(new Response(null,{status:412}))
+    first.rpc.mockResolvedValueOnce({error:null}).mockResolvedValueOnce({data:{action:"patch",doc:{title:"irori",timing:{start:"2026-11-26",end:"2026-11-26"}}},error:null})
+    await syncManaged(first.db,target,"lease",first.api,async()=>{})
+    expect(writes(first)).toHaveLength(1)
+    expect(writes(first)[0][1]).toMatchObject({method:"PATCH",headers:{"If-Match":"v1"}})
+    // No second exchange: a version irori did not write is never recorded as its own.
+    // The DB keeps the job pending with its intent (20261126110001), so it returns next pass.
+    expect(exchanged(first)).toEqual([["v1","old"]])
+
+    const spouse={...wire,etag:"v2",summary:"spouse"}
+    const second=fixture([{remote_id:"g",cancelled:false,queued_at:"q2"}])
+    second.api.mockResolvedValueOnce(Response.json({items:[{id:"g",etag:"v2"}],nextSyncToken:"s3"})).mockResolvedValueOnce(Response.json(spouse))
+    second.rpc.mockResolvedValueOnce({error:null}).mockResolvedValueOnce({data:{action:"conflict"},error:null})
+    await syncManaged(second.db,target,"lease",second.api,async()=>{})
+    // The next pass reads the spouse's version and lets the three-way merge decide; it does not resend under the new ETag.
+    expect(exchanged(second)).toEqual([["v2","spouse"]])
+    expect(writes(second)).toEqual([])
+  })
   it("retains a cancelled occurrence in the durable inbox until its parent decision",async()=>{
     const {db,api,rpc,ack,retry}=fixture([{remote_id:"child",cancelled:true,queued_at:"queued"}],id=>
       id==="child" ? {kind:"instance",master:"parent",bound:true,anchor:"2026-11-26"} : {kind:"master",series:"series",active:false})

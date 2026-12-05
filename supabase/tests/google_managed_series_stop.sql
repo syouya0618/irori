@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(53);
+SELECT plan(72);
 INSERT INTO households(id,name) VALUES('11000000-0000-4000-8000-000000000001','stop fixture');
 INSERT INTO auth.users(id,email) VALUES('21000000-0000-4000-8000-000000000001','stop-one@example.test'),('21000000-0000-4000-8000-000000000002','stop-two@example.test');
 UPDATE profiles SET household_id='11000000-0000-4000-8000-000000000001',is_approved=true,role='member'
@@ -138,5 +138,51 @@ SELECT ok(pg_temp.trec('stopped',jsonb_build_object('etag','t6','doc',pg_temp.ma
  'the trimmed master is recorded as stopped at its new version');
 SELECT is((SELECT jsonb_build_array(retired_master,stopped_etag,etag,stop_plan IS NULL) FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-trim-master'),
  '[false,"t6","t6",true]'::jsonb,'the stop keeps the trimmed version, so the worker leaves that master alone');
+
+-- Two dedicated calendars: A (pg_temp.cal) and the spouse B. A series created in
+-- A's Google calendar fans out to B. After the family deletes it, B's worker
+-- cancels B's occurrence through its own ETag; B edits that occurrence in Google
+-- first, so the DELETE fails with 412 and the re-read must become the spouse's
+-- decision, never a deletion. Once B keeps it, B's stop plan carries it as kept at
+-- exactly that version, so the stop cancels around it.
+CREATE FUNCTION pg_temp.bcal() RETURNS text LANGUAGE sql AS $$ SELECT '21000000-0000-4000-8000-000000000002'::text $$;
+CREATE FUNCTION pg_temp.bx(remote text,state text,doc jsonb,etag text,master boolean,anchor text DEFAULT NULL) RETURNS text LANGUAGE sql AS $$
+ SELECT google_managed_exchange(pg_temp.bcal(),pg_temp.lease(),remote,state,doc,etag,null,'41000000-0000-4000-8000-000000000012',master,anchor)->>'action'
+$$;
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-two-master','present',pg_temp.master_doc('["RRULE:FREQ=WEEKLY"]'),'m1',null,
+ '41000000-0000-4000-8000-000000000012',true)->>'action','none','two calendars: a series created in A''s Google calendar');
+SELECT is(google_managed_exchange(pg_temp.cal(),pg_temp.lease(),'g-two-1','present',pg_temp.day_doc('週1の習い事'),'a1',null,
+ '41000000-0000-4000-8000-000000000012',false,(current_date+1)::text)->>'action','none','two calendars: its occurrence becomes a family event');
+CREATE TEMP TABLE two AS SELECT 's'||replace(root_id::text,'-','') AS b_master FROM google_family_series WHERE series_id='41000000-0000-4000-8000-000000000012';
+SELECT ok(EXISTS(SELECT 1 FROM google_managed_events WHERE calendar_id=pg_temp.bcal() AND remote_id=(SELECT b_master FROM two) AND is_master),
+ 'two calendars: the series fans out to the spouse''s calendar');
+SELECT is(pg_temp.bx((SELECT b_master FROM two),'missing',NULL,NULL,true),'insert','two calendars: B''s worker creates B''s copy of the master');
+SELECT is(pg_temp.bx((SELECT b_master FROM two),'present',pg_temp.master_doc('["RRULE:FREQ=WEEKLY"]'),'bm1',true),'none','two calendars: B''s master is acknowledged');
+SELECT is(pg_temp.bx('b-two-1','present',pg_temp.day_doc('週1の習い事'),'b1',false,(current_date+1)::text),'none','two calendars: B''s occurrence binds to the same family event');
+SELECT is((SELECT event_id FROM google_managed_events WHERE calendar_id=pg_temp.bcal() AND remote_id='b-two-1'),
+ (SELECT event_id FROM google_managed_events WHERE calendar_id=pg_temp.cal() AND remote_id='g-two-1'),'two calendars: both Google occurrences point at one family event');
+CREATE TEMP TABLE reviewed3 AS SELECT e.id,e.updated_at,e.series_id,public.calendar_series_revision(e.series_id) AS revision
+ FROM calendar_events e WHERE e.series_id='41000000-0000-4000-8000-000000000012';
+SELECT is((SELECT count(*) FROM delete_managed_calendar_series((SELECT series_id FROM reviewed3),(SELECT id FROM reviewed3),(SELECT updated_at FROM reviewed3),(SELECT revision FROM reviewed3))),
+ 1::bigint,'two calendars: the family deletes the series after reviewing it');
+SELECT is(pg_temp.bx((SELECT b_master FROM two),'present',pg_temp.master_doc('["RRULE:FREQ=WEEKLY"]'),'bm1',true),'none','two calendars: B''s master is retired, never deleted');
+SELECT ok((SELECT retired_master FROM google_managed_events WHERE calendar_id=pg_temp.bcal() AND remote_id=(SELECT b_master FROM two)),'two calendars: B''s master is retiring');
+SELECT is(pg_temp.bx('b-two-1','present',pg_temp.day_doc('週1の習い事'),'b1',false,(current_date+1)::text),'delete','two calendars: B''s unchanged occurrence is cancelled through its own ETag');
+-- The spouse edits it in Google before that DELETE lands: Google answers 412, the worker reads again.
+SELECT is(pg_temp.bx('b-two-1','present',pg_temp.day_doc('配偶者が変えた回'),'b2',false,(current_date+1)::text),'conflict',
+ 'two calendars: after the 412 the spouse''s newer version is a conflict, not a deletion');
+SELECT is((SELECT count(*) FROM calendar_events WHERE household_id='11000000-0000-4000-8000-000000000001' AND title='配偶者が変えた回'),0::bigint,
+ 'two calendars: the conflict changes nothing in irori until the owner decides');
+SELECT is((google_managed_stop_plan(pg_temp.bcal(),pg_temp.lease(),(SELECT b_master FROM two)))->>'reason','children_unsettled',
+ 'two calendars: B''s stop waits while the spouse''s occurrence is undecided');
+SELECT ok(google_managed_choose('21000000-0000-4000-8000-000000000002','21000000-0000-4000-8000-000000000002','11000000-0000-4000-8000-000000000001',
+ (SELECT conflict_id FROM google_managed_events WHERE calendar_id=pg_temp.bcal() AND remote_id='b-two-1'),'google'),'two calendars: the spouse keeps the edited occurrence');
+SELECT is(pg_temp.bx('b-two-1','present',pg_temp.day_doc('配偶者が変えた回'),'b2',false,(current_date+1)::text),'none','two calendars: the kept version is applied');
+SELECT is((SELECT jsonb_build_array(e.title,e.series_id IS NULL) FROM calendar_events e JOIN google_managed_events m ON m.event_id=e.id
+ WHERE m.calendar_id=pg_temp.bcal() AND m.remote_id='b-two-1'),'["配偶者が変えた回",true]'::jsonb,'two calendars: the kept occurrence is a family event outside the deleted series');
+CREATE TEMP TABLE bplan AS SELECT google_managed_stop_plan(pg_temp.bcal(),pg_temp.lease(),(SELECT b_master FROM two)) AS p;
+SELECT is((SELECT p->>'ready' FROM bplan),'true','two calendars: B''s stop is ready once the spouse decided');
+SELECT is((SELECT p->'children' FROM bplan),('[{"remote":"b-two-1","bound":true,"anchor":"'||(current_date+1)||'","cancelled":false,"kept":true,"etag":"b2"}]')::jsonb,
+ 'two calendars: B''s plan carries the spouse''s occurrence as kept at exactly the version decided');
 SELECT * FROM finish();
 ROLLBACK;
