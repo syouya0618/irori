@@ -77,7 +77,8 @@ jobs:
           mkdir -p supabase/.temp
           printf '%s\n' "${IRORI_DB_IMAGE_TAG}" > supabase/.temp/postgres-version
 
-      - name: Hold back the #279 migrations (start at the #278 schema)
+      # 名前の " #" は YAML の注記の始まりになるゆえ、名前は引用符で囲む。
+      - name: "Hold back the #279 migrations (start at the #278 schema)"
         run: |
           mkdir -p "$RUNNER_TEMP/held-279"
           for version in 20261126110001 20261202100001 20261204100001 20261205100001; do
@@ -85,10 +86,10 @@ jobs:
           done
           ls "$RUNNER_TEMP/held-279"
 
-      - name: Start Supabase local stack at the #278 schema
+      - name: "Start Supabase local stack at the #278 schema"
         run: supabase start -x studio,imgproxy,edge-runtime,vector,analytics
 
-      - name: Replay the #278 app, export and import on the #279 schema
+      - name: "Replay the #278 app, export and import on the #279 schema"
         run: ./scripts/test-google-279-forward-compat.sh "$RUNNER_TEMP/held-279"
 
       - name: Assert the isolated database never crashed
