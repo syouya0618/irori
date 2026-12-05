@@ -23,8 +23,9 @@ export async function accountTarget(db: Db, owner: GoogleTokenOwner) {
   return { target: result.data, subject: connection.google_account_id }
 }
 
-export async function bindTarget(db: Db, owner: GoogleTokenOwner, id: string, subject: string, marker: string) {
-  const { error } = await db.from("google_managed_calendars").upsert({ calendar_id: id, marker,
+/** `legacy`: the calendar may hold #278 single copies (see `provision` in export-sync.ts). An existing binding is never changed. */
+export async function bindTarget(db: Db, owner: GoogleTokenOwner, id: string, subject: string, marker: string, legacy: boolean) {
+  const { error } = await db.from("google_managed_calendars").upsert({ calendar_id: id, marker, legacy,
     household_id: owner.householdId, user_id: owner.userId, google_account_id: subject },{ onConflict: "calendar_id", ignoreDuplicates: true })
   if (error) throw new Error("calendar binding failed")
 }

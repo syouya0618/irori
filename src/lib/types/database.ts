@@ -855,7 +855,7 @@ export interface Database {
       }
       google_managed_calendars: {
         Row: { calendar_id: string; household_id: string; user_id: string; google_account_id: string; marker: string; sync_token: string | null; page_token: string | null; window_start: string | null; window_end: string | null; scanned_on: string | null }
-        Insert: { calendar_id: string; household_id: string; user_id: string; google_account_id: string; marker: string }
+        Insert: { calendar_id: string; household_id: string; user_id: string; google_account_id: string; marker: string; legacy?: boolean }
         Update: Record<string, never>
         Relationships: []
       }

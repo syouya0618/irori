@@ -155,8 +155,14 @@ async function accessToken(supabase: Db, owner: GoogleTokenOwner): Promise<strin
   return fresh.accessToken
 }
 
-/** Only explicit enable may provision a calendar. If create's outcome is unknown, recover by marker, never create again. */
-async function provision(supabase: Db, owner: GoogleTokenOwner, row: Row, token: string, subject: string): Promise<{row: Row; marker: string}> {
+/**
+ * Only explicit enable may provision a calendar. If create's outcome is unknown, recover by marker, never create again.
+ * `legacy`: the calendar was not created by this flow (no attempt is recorded), so #278 code may have
+ * filled it with single copies of every occurrence: an export it set up after the migration
+ * (between `supabase db push` and the merge, or after a code rollback). Bound as legacy, those copies are
+ * reconciled by their deterministic IDs instead of being duplicated by series masters.
+ */
+async function provision(supabase: Db, owner: GoogleTokenOwner, row: Row, token: string, subject: string): Promise<{row: Row; marker: string; legacy: boolean}> {
   const lease = row.lease_until!
   const key = { household_id:owner.householdId, user_id:owner.userId, google_account_id:subject }
   const reservation = await supabase.from("google_calendar_provisioning")
@@ -165,13 +171,14 @@ async function provision(supabase: Db, owner: GoogleTokenOwner, row: Row, token:
   const {data:intent,error} = await supabase.from("google_calendar_provisioning").select("marker,attempted").match(key).single()
   if (error || !intent) throw new ExportFailure("provisioning")
   const marker=intent.marker
-  if (row.calendar_id !== null) return {row,marker}
+  const legacy=intent.attempted!==true
+  if (row.calendar_id !== null) return {row,marker,legacy}
   const description = exportDescription(marker)
   const calendars = (await fetchCalendarList(token,true)).filter(item=>!item.primary && item.accessRole==="owner")
   const found = calendars.filter(item => item.description === description)
   if (found.length > 1) throw new ExportFailure("provisioning")
   if (found.length === 1) {
-    return {row:await setRow(supabase, owner, lease, { calendar_id: found[0].id, provisioning: false }),marker}
+    return {row:await setRow(supabase, owner, lease, { calendar_id: found[0].id, provisioning: false }),marker,legacy}
   }
   // A disconnected v1 calendar without surviving ownership evidence needs reconciliation.
   if (intent.attempted || calendars.some(item=>isManagedCalendarDescription(item.description))) throw new ExportFailure("provisioning")
@@ -193,7 +200,7 @@ async function provision(supabase: Db, owner: GoogleTokenOwner, row: Row, token:
     throw error
   }
   if (typeof payload.id !== "string" || !payload.id || payload.id === "primary") throw new ExportFailure("provisioning")
-  return {row:await setRow(supabase, owner, lease, { calendar_id: payload.id, provisioning: false }),marker}
+  return {row:await setRow(supabase, owner, lease, { calendar_id: payload.id, provisioning: false }),marker,legacy:false}
 }
 
 function failureCode(error: unknown): ErrorCode {
@@ -241,7 +248,7 @@ async function run(supabase: Db, owner: GoogleTokenOwner, action: Action, getTok
       } else {
         const reserved = await provision(supabase, owner, row, token, subject)
         row = reserved.row
-        await bindTarget(supabase, owner, row.calendar_id!, subject, reserved.marker)
+        await bindTarget(supabase, owner, row.calendar_id!, subject, reserved.marker, reserved.legacy)
         target = (await accountTarget(supabase, owner)).target
       }
       if (!target || target.calendar_id !== row.calendar_id) throw new ExportFailure("unavailable")
