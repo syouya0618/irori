@@ -12,7 +12,8 @@
   "git": {
     "deploymentEnabled": {
       "codex/irori-gap-closure-20261101": false,
-      "worktree-oss-prep-20261203": false
+      "worktree-oss-prep-20261203": false,
+      "codex/google-calendar-bidirectional": false
     }
   }
 }

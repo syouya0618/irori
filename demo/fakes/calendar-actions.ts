@@ -6,7 +6,7 @@ import { isClientId, newClientId } from "@/lib/utils/client-id"
 import { daysBetweenYmd, formatTimeJst, jstWallClockToIso, shiftYmd } from "@/lib/utils/date-jst"
 import { stampNow } from "../lib/demo-clock"
 import { DEMO_HOUSEHOLD_ID, DEMO_USER_ID } from "../lib/demo-ids"
-import { updateDemoTables, type Row } from "../lib/demo-store"
+import { readDemoTable, updateDemoTables, type Row } from "../lib/demo-store"
 
 /**
  * 予定の Server Action（`src/app/(main)/calendar/actions.ts`）のデモ版。型は本物の export と同じ。
@@ -19,6 +19,9 @@ import { updateDemoTables, type Row } from "../lib/demo-store"
 const CREATE_CLIENT_ID_ERROR = "予定の識別子が不正です。画面を再読み込みしてからもう一度お試しください。"
 const CREATE_REPLAY_MISMATCH_ERROR = "この予定は少し前に別の内容で作成済みです。予定の一覧で確かめてください。"
 const NOT_DELETABLE = "この予定は削除できません（同期予定か、権限がありません）。"
+const REREAD_BEFORE_DELETE = "削除する前に予定を読み直してください。"
+const REREAD_BEFORE_SERIES_DELETE = "すべての回を削除する前に予定を読み直してください。"
+const SERIES_CHANGED = "ほかの端末が予定を変更しました。全件の削除を中止しました。"
 const DEMO_ONLY = "デモでは通知の設定は使えません。"
 
 type Value = Extract<ReturnType<typeof validateCalendarEventInput>, { error: null }>["value"]
@@ -147,10 +150,13 @@ export const updateCalendarEvent: typeof Real.updateCalendarEvent = async (input
   })
 }
 
-export const deleteCalendarEvent: typeof Real.deleteCalendarEvent = async (id) => {
+/** 本物と同じく、削除は画面が読んだ版（`updated_at`）に条件を付ける。版が違えば消さぬ。 */
+export const deleteCalendarEvent: typeof Real.deleteCalendarEvent = async (id, expectedUpdatedAt) => {
+  if (!isTimestamptzText(expectedUpdatedAt)) return { error: REREAD_BEFORE_DELETE }
   return updateDemoTables((tables) => {
     const index = tables.calendar_events.findIndex(
-      (row) => row.id === id && row.household_id === DEMO_HOUSEHOLD_ID && row.source === "native",
+      (row) => row.id === id && row.household_id === DEMO_HOUSEHOLD_ID && row.source === "native" &&
+        row.updated_at === expectedUpdatedAt,
     )
     if (index === -1) return { error: NOT_DELETABLE }
     tables.calendar_events.splice(index, 1)
@@ -158,15 +164,43 @@ export const deleteCalendarEvent: typeof Real.deleteCalendarEvent = async (id) =
   })
 }
 
-export const deleteCalendarEventSeries: typeof Real.deleteCalendarEventSeries = async (seriesId) => {
+const seriesRows = (rows: readonly Row[], seriesId: string) =>
+  rows.filter((row) => row.series_id === seriesId && row.household_id === DEMO_HOUSEHOLD_ID && row.source === "native")
+
+/**
+ * 本物の `calendar_series_revision` の写し：シリーズの全ての回の id と版から作る 32 桁の 16 進。
+ * 回が増えても、どれかが変わっても、消えても違う値になる（ハッシュは暗号の強さを要らぬ）。
+ */
+function seriesRevisionOf(rows: readonly Row[]): string {
+  const text = rows.map((row) => `${String(row.id)}@${String(row.updated_at)}`).sort().join("|")
+  let revision = ""
+  for (const seed of [0x811c9dc5, 0x050c5d1f, 0x9e3779b9, 0x85ebca6b]) {
+    let hash = seed >>> 0
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0
+    revision += hash.toString(16).padStart(8, "0")
+  }
+  return revision
+}
+
+export const readCalendarSeriesRevision: typeof Real.readCalendarSeriesRevision = async (seriesId) => {
+  const rows = seriesRows(readDemoTable("calendar_events"), seriesId)
+  return rows.length ? seriesRevisionOf(rows) : null
+}
+
+/** 本物と同じく、全ての回の削除は、開いた時に読んだ回の版とシリーズの revision が今も同じ時だけ。 */
+export const deleteCalendarEventSeries: typeof Real.deleteCalendarEventSeries = async (seriesId, review) => {
+  if (!review || !isTimestamptzText(review.version) || !/^[a-f0-9]{32}$/.test(review.revision)) {
+    return { error: REREAD_BEFORE_SERIES_DELETE }
+  }
   return updateDemoTables((tables) => {
-    const before = tables.calendar_events.length
-    tables.calendar_events = tables.calendar_events.filter(
-      (row) => !(row.series_id === seriesId && row.household_id === DEMO_HOUSEHOLD_ID && row.source === "native"),
-    )
-    const count = before - tables.calendar_events.length
-    if (count === 0) return { error: NOT_DELETABLE }
-    return { error: null, count }
+    const rows = seriesRows(tables.calendar_events, seriesId)
+    if (rows.length === 0) return { error: NOT_DELETABLE }
+    if (seriesRevisionOf(rows) !== review.revision ||
+        !rows.some((row) => row.id === review.id && row.updated_at === review.version)) {
+      return { error: SERIES_CHANGED }
+    }
+    tables.calendar_events = tables.calendar_events.filter((row) => !rows.includes(row))
+    return { error: null, count: rows.length }
   })
 }
 
