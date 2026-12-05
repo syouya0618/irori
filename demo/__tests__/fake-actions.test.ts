@@ -2,10 +2,10 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { parseCleaningRoutine } from "@/lib/domain/cleaning"
 import { routineStatusFromMarks } from "@/lib/domain/cleaning-schedule"
-import { todayJstString } from "@/lib/utils/date-jst"
+import { shiftYmd, todayJstString } from "@/lib/utils/date-jst"
 import { newClientId } from "@/lib/utils/client-id"
 import { deleteLog, recordFeeding, updateLog } from "../fakes/baby-actions"
-import { createCalendarEvent, updateCalendarEvent } from "../fakes/calendar-actions"
+import { createCalendarEvent, deleteCalendarEvent, deleteCalendarEventSeries, readCalendarSeriesRevision, updateCalendarEvent } from "../fakes/calendar-actions"
 import { saveCleaning } from "../fakes/cleaning-actions"
 import { submitGarbageRequest } from "../fakes/garbage-actions"
 import { demoCleaningMarks } from "../lib/demo-cleaning"
@@ -150,6 +150,39 @@ describe("予定の偽の action", () => {
     })
     expect(stale).toMatchObject({ conflict: true })
     expect(readDemoTable("calendar_events").find((row) => row.id === created.eventId)?.title).toBe("試験の予定")
+  })
+
+  it("削除は本物と同じく、開いた時の版でだけ通り、全ての回の削除は開いた時の revision でだけ通る", async () => {
+    const today = todayJstString()
+    const single = await createCalendarEvent({ title: "消す予定", isAllDay: true, startDate: today, endDate: today })
+    if (single.error !== null || !single.eventId) throw new Error("expected an event")
+    expect(await deleteCalendarEvent(single.eventId)).toMatchObject({ error: expect.any(String) })
+    expect(await deleteCalendarEvent(single.eventId, "2000-01-01T00:00:00+00:00")).toMatchObject({ error: expect.any(String) })
+    const read = readDemoTable("calendar_events").find((row) => row.id === single.eventId)!
+    expect(await deleteCalendarEvent(single.eventId, String(read.updated_at))).toEqual({ error: null })
+
+    const until = shiftYmd(today, 14)
+    const series = await createCalendarEvent({ title: "週の習い事", isAllDay: true, startDate: today, endDate: today, repeat: "weekly", repeatUntil: until })
+    if (series.error !== null) throw new Error("expected a series")
+    const rows = () => readDemoTable("calendar_events").filter((row) => row.title === "週の習い事")
+    const seriesId = String(rows()[0].series_id)
+    const anchor = rows()[0]
+    const revision = await readCalendarSeriesRevision(seriesId)
+    expect(revision).toMatch(/^[a-f0-9]{32}$/)
+    expect(await deleteCalendarEventSeries(seriesId)).toMatchObject({ error: expect.any(String) })
+    // Another device edits one occurrence after this screen read the series: the whole-series delete is refused.
+    const other = rows()[1]
+    const edited = await updateCalendarEvent({ id: String(other.id), expectedUpdatedAt: String(other.updated_at), title: "週の習い事",
+      memo: "別の端末のメモ", isAllDay: true, startDate: String(other.start_date), endDate: String(other.end_date) })
+    expect(edited.error).toBeNull()
+    expect(await readCalendarSeriesRevision(seriesId)).not.toBe(revision)
+    expect(await deleteCalendarEventSeries(seriesId, { id: String(anchor.id), version: String(anchor.updated_at), revision: revision! }))
+      .toMatchObject({ error: expect.any(String) })
+    expect(rows().length).toBe(3)
+    const fresh = await readCalendarSeriesRevision(seriesId)
+    expect(await deleteCalendarEventSeries(seriesId, { id: String(anchor.id), version: String(anchor.updated_at), revision: fresh! }))
+      .toEqual({ error: null, count: 3 })
+    expect(rows()).toEqual([])
   })
 
   it("ごみの日の分類はデモの外（書いたと偽らぬ）", async () => {
